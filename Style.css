@@ -1,13 +1,17 @@
+:root {
+    --main-color: #ff9800;
+}
+
 body {
     font-family: Arial, sans-serif;
     margin: 0;
-    padding: 0;
+    padding: 0 0 110px;
     background-color: #121212;
     color: #e0e0e0;
 }
 
 header {
-    background-image: url(Back.jpg) ; 
+    background-image: url(Back.jpg) ;
     background-size: cover;
     background-position: center;
     color: #e0e0e0;
@@ -62,6 +66,10 @@ iframe {
     border: 1px solid #333;
 }
 
+.intro p {
+    line-height: 1.6;
+}
+
 .console-list {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -73,6 +81,9 @@ iframe {
     padding: 20px;
     border-radius: 8px;
     text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
 }
 
 .console-item a {
@@ -91,11 +102,52 @@ iframe {
     font-size: 1.2rem;
 }
 
+.console-item p {
+    line-height: 1.5;
+}
+
+.console-item .tech {
+    color: #ffb74d;
+    font-weight: bold;
+    font-size: 0.9rem;
+    margin-top: auto;
+}
+
+.repo-link {
+    display: inline-block;
+    margin-top: 10px;
+    padding: 8px 14px;
+    border: 1px solid var(--main-color);
+    border-radius: 20px;
+    color: #f0f0f0;
+    text-decoration: none;
+    transition: 0.3s ease-in-out;
+}
+
+.repo-link:hover {
+    background-color: var(--main-color);
+    color: #121212;
+}
+
+#contatos {
+    text-align: left;
+    line-height: 1.6;
+}
+
+#contatos h2,
+#contatos h3 {
+    text-align: center;
+}
+
+#contatos a {
+    color: #ffb74d;
+}
+
 footer {
     background: #1f1f1f;
     color: #e0e0e0;
     text-align: center;
-    padding: 0,01rem;
+    padding: 0.5rem 0;
     position: fixed;
     width: 100%;
     bottom: 0;
