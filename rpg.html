@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Trabalho de RPG | William Wieser</title>
+<meta name="description" content="RPG jogável no navegador em JavaScript: combate, XP, nível, ouro, loja e poções contra Goblin, Esqueleto, Ogro e Dragão.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:site_name" content="William Wieser Portfólio">
+<meta property="og:title" content="Trabalho de RPG | William Wieser">
+<meta property="og:description" content="RPG jogável no navegador em JavaScript: combate, XP, nível, ouro, loja e poções.">
+<meta property="og:url" content="https://williamwiesercoder.github.io/rpg.html">
+<meta property="og:image" content="https://williamwiesercoder.github.io/eu.jpg">
+<meta name="twitter:card" content="summary">
+<style>
+  * { box-sizing: border-box; margin: 0; font-family: Georgia, 'Times New Roman', serif; }
+  body { background: #10131c; color: #e8e3d3; min-height: 100vh; display: flex; justify-content: center; padding: 16px; }
+  main { width: 100%; max-width: 640px; }
+  h1 { text-align: center; letter-spacing: 2px; color: #d4af37; margin: 12px 0 4px; font-size: 1.6rem; }
+  .sub { text-align: center; color: #9a937e; margin-bottom: 16px; font-style: italic; }
+  .card { background: #1a1f2e; border: 1px solid #333a52; border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+  .stats { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: .95rem; }
+  .bar { height: 12px; background: #2a2f42; border-radius: 6px; overflow: hidden; margin: 6px 0 10px; }
+  .bar > div { height: 100%; transition: width .4s; }
+  #hpFill { background: #c0392b; } #enemyFill { background: #8e44ad; } #xpFill { background: #d4af37; }
+  #enemyEmoji { font-size: 4rem; text-align: center; display: block; margin: 8px 0; }
+  #enemyName { text-align: center; font-size: 1.25rem; color: #f0d98c; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  button { background: #26304d; color: #e8e3d3; border: 1px solid #d4af37; border-radius: 10px; padding: 14px 8px; font-size: 1rem; cursor: pointer; }
+  button:hover:not(:disabled) { background: #33406a; }
+  button:disabled { opacity: .4; cursor: default; }
+  #log { height: 150px; overflow-y: auto; font-size: .92rem; line-height: 1.5; }
+  #log p { margin-bottom: 4px; }
+  .win { color: #7ed07e; } .hurt { color: #e07e7e; } .gold { color: #d4af37; }
+</style>
+</head>
+<body>
+<main>
+  <h1>⚔️ LIMGRAVE ⚔️</h1>
+  <p class="sub">Demonstração jogável do Trabalho-de-RPG — a lógica do console, agora no navegador</p>
+
+  <section class="card">
+    <div class="stats">
+      <span>🧙 Nível <b id="level">1</b></span>
+      <span>❤️ <b id="hp">100</b>/<span id="maxHp">100</span></span>
+      <span>🪙 <b id="gold">50</b> ouros</span>
+      <span>🧪 <b id="potions">2</b> poções</span>
+      <span>🏆 <b id="wins">0</b> vitórias</span>
+    </div>
+    <div class="bar"><div id="hpFill" style="width:100%"></div></div>
+    <div class="stats"><span>⭐ XP <b id="xp">0</b>/100</span></div>
+    <div class="bar"><div id="xpFill" style="width:0%"></div></div>
+  </section>
+
+  <section class="card">
+    <span id="enemyEmoji">👹</span>
+    <div id="enemyName">Ogro</div>
+    <div class="bar"><div id="enemyFill" style="width:100%"></div></div>
+    <div class="stats" style="justify-content:center"><span>❤️ <b id="enemyHp">60</b>/<span id="enemyMax">60</span></span></div>
+  </section>
+
+  <section class="card actions">
+    <button id="btnAttack">⚔️ Atacar</button>
+    <button id="btnMagic">🔮 Magia</button>
+    <button id="btnPotion">🧪 Usar poção (+40 ❤️)</button>
+    <button id="btnShop">🛒 Comprar poção (30 🪙)</button>
+  </section>
+
+  <section class="card" id="log" aria-live="polite"></section>
+<p class="sub"><a href="projetos.html" style="color:#d4af37">← Voltar aos projetos</a> · <a href="https://github.com/WilliamWieserCoder/Trabalho-de-RPG" style="color:#d4af37">Ver o código no GitHub</a></p>
+</main>
+<script>
+// Mesma base do repositório Trabalho-de-RPG: Limgrave, Ogro/Esqueleto/Goblin/Dragão,
+// vida, força, defesa, magia, XP, nível, ouro e poções — só que visual.
+const ENEMIES = [
+  { name: 'Goblin',    emoji: '👺', hp: 40,  atk: 8,  xp: 25, gold: 20 },
+  { name: 'Esqueleto', emoji: '💀', hp: 55,  atk: 11, xp: 35, gold: 30 },
+  { name: 'Ogro',      emoji: '👹', hp: 80,  atk: 14, xp: 50, gold: 45 },
+  { name: 'Dragão',    emoji: '🐉', hp: 130, atk: 19, xp: 90, gold: 100 },
+];
+const player = { hp: 100, maxHp: 100, level: 1, xp: 0, gold: 50, potions: 2, wins: 0 };
+let enemy = null, busy = false;
+const $ = id => document.getElementById(id);
+const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+function log(msg, cls = '') {
+  const p = document.createElement('p');
+  if (cls) p.className = cls;
+  p.textContent = msg;
+  $('log').prepend(p);
+}
+function render() {
+  $('level').textContent = player.level;
+  $('hp').textContent = Math.max(0, player.hp);
+  $('maxHp').textContent = player.maxHp;
+  $('gold').textContent = player.gold;
+  $('potions').textContent = player.potions;
+  $('wins').textContent = player.wins;
+  $('xp').textContent = player.xp;
+  $('hpFill').style.width = Math.max(0, player.hp / player.maxHp * 100) + '%';
+  $('xpFill').style.width = player.xp + '%';
+  if (enemy) {
+    $('enemyEmoji').textContent = enemy.emoji;
+    $('enemyName').textContent = enemy.name;
+    $('enemyHp').textContent = Math.max(0, enemy.hp);
+    $('enemyMax').textContent = enemy.maxHp;
+    $('enemyFill').style.width = Math.max(0, enemy.hp / enemy.maxHp * 100) + '%';
+  }
+  $('btnPotion').disabled = busy || player.potions === 0 || player.hp >= player.maxHp;
+  $('btnShop').disabled = busy || player.gold < 30;
+  $('btnAttack').disabled = $('btnMagic').disabled = busy;
+}
+function spawn() {
+  const pool = ENEMIES.slice(0, Math.min(ENEMIES.length, 1 + player.wins));
+  const base = pool[rand(0, pool.length - 1)];
+  enemy = { ...base, maxHp: base.hp };
+  log(`Um ${enemy.name} selvagem aparece em Limgrave!`);
+  render();
+}
+function gainXp(amount) {
+  player.xp += amount;
+  while (player.xp >= 100) {
+    player.xp -= 100; player.level++;
+    player.maxHp += 20; player.hp = player.maxHp;
+    log(`⭐ Você subiu para o nível ${player.level}! Vida restaurada e aumentada.`, 'win');
+  }
+}
+function enemyTurn() {
+  if (!enemy || enemy.hp <= 0) return finishEnemy();
+  const dmg = Math.max(1, rand(enemy.atk - 3, enemy.atk + 3) - player.level);
+  player.hp -= dmg;
+  log(`O ${enemy.name} revida e causa ${dmg} de dano.`, 'hurt');
+  if (player.hp <= 0) {
+    log('💀 Você caiu em Limgrave... mas um escudeiro sempre levanta. Vida restaurada, metade do ouro perdida.', 'hurt');
+    player.hp = player.maxHp; player.gold = Math.floor(player.gold / 2);
+    spawn();
+  }
+  busy = false; render();
+}
+function finishEnemy() {
+  player.wins++;
+  player.gold += enemy.gold;
+  log(`🏆 ${enemy.name} derrotado! +${enemy.xp} XP, +${enemy.gold} ouros.`, 'win');
+  gainXp(enemy.xp);
+  busy = false;
+  spawn();
+}
+function strike(kind) {
+  if (busy || !enemy) return;
+  busy = true;
+  const crit = Math.random() < 0.15;
+  let dmg = kind === 'magic' ? rand(12, 24) + player.level * 2 : rand(10, 20) + player.level * 2;
+  if (crit) dmg *= 2;
+  enemy.hp -= dmg;
+  log(`${kind === 'magic' ? '🔮 Magia' : '⚔️ Ataque'}${crit ? ' CRÍTICO' : ''}: ${dmg} de dano no ${enemy.name}.`);
+  render();
+  setTimeout(enemyTurn, 550);
+}
+$('btnAttack').onclick = () => strike('attack');
+$('btnMagic').onclick = () => strike('magic');
+$('btnPotion').onclick = () => {
+  if (player.potions === 0) return;
+  player.potions--;
+  player.hp = Math.min(player.maxHp, player.hp + 40);
+  log('🧪 Poção usada: +40 de vida.', 'win');
+  render();
+};
+$('btnShop').onclick = () => {
+  if (player.gold < 30) return;
+  player.gold -= 30; player.potions++;
+  log('🛒 Poção comprada por 30 ouros.', 'gold');
+  render();
+};
+log('Bem-vindo a Limgrave, meu senhor. Escolha sua ação!');
+spawn();
+</script>
+</body>
+</html>
