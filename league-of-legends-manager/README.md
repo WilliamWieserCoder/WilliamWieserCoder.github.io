@@ -1,0 +1,23 @@
+# League of Legends Manager
+
+Manager de League of Legends com as organizações do CBLOL. O draft é o coração do jogo: primeiro o snake draft de pro players monta os elencos da temporada, depois cada partida se decide no draft de campeões, com bans, picks e sinergias conhecidas valendo bônus.
+
+**Jogar:** https://williamwiesercoder.github.io/league-of-legends-manager/
+
+## Como funciona
+
+- **10 organizações do CBLOL** com as logos oficiais: LOUD, paiN Gaming, FURIA, RED Canids, Vivo Keyd Stars, Fluxo W7M, LØS, KaBuM! Esports, INTZ e Liberty.
+- **Snake draft de players** no início de cada temporada: pool de 100 pro players conhecidos do cenário brasileiro, 20 por rota, cada um com overall e pool de 3 campeões. A IA monta os outros 9 elencos competindo pelos mesmos nomes.
+- **Draft de campeões competitivo** em 20 passos, lado azul e lado vermelho, com 173 campeões do patch 16.24.1. Campeão não tem overall: a força vem do player, da sinergia, da composição e do matchup.
+- **Sinergias conhecidas** valendo bônus no draft, com decomposição da força dos dois lados e avisos de composição.
+- **Liga de 10 times** em turno e returno, 18 rodadas, classificação por vitórias e saldo de abates.
+- **Playoffs** com os 4 primeiros em melhor de 3 e draft novo a cada jogo da série.
+- **Histórico de temporadas** preservado e salvamento automático no navegador, até no meio do draft.
+
+## Tecnologia
+
+HTML, CSS e JavaScript puro, sem build. Dados do jogo em `data.js`, logos e mini-artes embutidas em `assets.js`, motor e interface em `app.js`. Publicado com GitHub Pages.
+
+Projeto de fã, sem afiliação com a Riot Games. League of Legends e CBLOL pertencem aos seus respectivos donos.
+
+Criado por WilliamWieserCoder
