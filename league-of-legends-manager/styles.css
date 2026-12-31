@@ -121,3 +121,17 @@ tr.top4 td:first-child{border-left:3px solid var(--blue)}
 .turn-glow{animation:turn-glow 1.2s ease-in-out infinite alternate}
 @keyframes turn-glow{from{box-shadow:0 0 0 1px var(--gold)}to{box-shadow:0 0 16px rgba(200,170,110,.55)}}
 @media(prefers-reduced-motion:reduce){.turn-glow{animation:none}}
+
+.team-gold{font-family:'Rajdhani';font-weight:700;font-size:16px}
+.gold-diff{font-family:'Rajdhani';font-weight:700;font-size:19px;color:var(--gold2)}
+.gold-graph{margin:12px 0}
+.gold-graph svg{width:100%;height:110px;display:block;background:#060b16;border:1px solid var(--line)}
+.team-stats{max-width:560px;margin:0 auto}
+.team-stats td{padding:6px 10px}
+.team-stats .stat-label{text-align:center;color:var(--muted);font-family:'Rajdhani';font-weight:600;text-transform:uppercase;font-size:13px}
+.stat-lead-b{color:var(--blue);font-weight:700}
+.stat-lead-r{color:var(--red);font-weight:700}
+.table-scroll{overflow-x:auto}
+.player-stats{font-size:13px;min-width:340px}
+.player-stats td{padding:5px 6px;vertical-align:middle}
+@media(max-width:640px){.gold-diff{font-size:16px}.team-gold{font-size:14px}.player-stats{font-size:12px;min-width:320px}}

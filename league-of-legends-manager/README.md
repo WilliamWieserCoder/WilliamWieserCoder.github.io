@@ -11,7 +11,7 @@ Manager de League of Legends com as organizações do CBLOL. O draft é o coraç
 - **Draft de campeões competitivo** em 20 passos, lado azul e lado vermelho, com 173 campeões do patch 16.24.1. Campeão não tem overall: a força vem do player, da sinergia, da composição e do matchup.
 - **Sinergias conhecidas** valendo bônus no draft, com decomposição da força dos dois lados e avisos de composição.
 - **Liga de 10 times** em turno e returno, 18 rodadas, classificação por vitórias e saldo de abates.
-- **Playoffs** com os 4 primeiros em melhor de 3 e draft novo a cada jogo da série.
+- **Playoffs** com os 4 primeiros com semifinal em MD3 e final em MD5, draft novo a cada jogo da série.
 - **Histórico de temporadas** preservado e salvamento automático no navegador, até no meio do draft.
 
 ## Tecnologia

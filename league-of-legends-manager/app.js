@@ -1,6 +1,6 @@
 // League of Legends Manager 0.2 — versão pública
 // Organizações do CBLOL, snake draft de pro players, draft de campeões com
-// sinergias conhecidas, liga de 18 rodadas e playoffs em melhor de 3.
+// sinergias conhecidas, liga de 18 rodadas e playoffs com semifinal em MD3 e final em MD5.
 // A temporada salva sozinha no navegador.
 'use strict';
 const ROLES = ['TOP','JUNGLE','MID','ADC','SUP'];
@@ -214,6 +214,10 @@ function simulateAiDraft(blueId, redId){
 }
 
 /* ---------- partida ---------- */
+const ROLE_CS_RATE={TOP:8.4,JUNGLE:6.1,MID:9.0,ADC:9.6,SUP:1.6};
+const ROLE_GOLD_SHARE={TOP:0.205,JUNGLE:0.185,MID:0.215,ADC:0.235,SUP:0.16};
+const ROLE_DMG_RATE={TOP:520,JUNGLE:430,MID:680,ADC:760,SUP:300};
+function fmtGold(n){ return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,'.'); }
 function generateMatch(blueId, redId, bluePicks, redPicks){
   const sb = draftStrength(blueId, bluePicks), sr = draftStrength(redId, redPicks);
   const pBlue = winProb(sb.total, sr.total);
@@ -223,60 +227,148 @@ function generateMatch(blueId, redId, bluePicks, redPicks){
   const wKills = 12 + Math.floor(Math.random()*13);
   const lKills = Math.max(3, wKills - 3 - Math.floor(Math.random()*9));
   const blueKills = blueWins?wKills:lKills, redKills = blueWins?lKills:wKills;
-  const stats = {
-    blue:{kills:blueKills, dragons:0, barons:0, towers:0},
-    red:{kills:redKills, dragons:0, barons:0, towers:0}
-  };
   const wSide = blueWins?'blue':'red', lSide = blueWins?'red':'blue';
+  const stats = {
+    blue:{kills:blueKills, deaths:redKills, assists:0, dragons:0, heralds:0, barons:0, towers:0, inhibitors:0, gold:0, cs:0, damage:0},
+    red:{kills:redKills, deaths:blueKills, assists:0, dragons:0, heralds:0, barons:0, towers:0, inhibitors:0, gold:0, cs:0, damage:0}
+  };
   stats[wSide].dragons = 2+Math.floor(Math.random()*3);
   stats[lSide].dragons = Math.floor(Math.random()*3);
   stats[wSide].barons = Math.random()<0.75?1:0;
   stats[lSide].barons = Math.random()<0.25?1:0;
   stats[wSide].towers = 6+Math.floor(Math.random()*6);
   stats[lSide].towers = 1+Math.floor(Math.random()*5);
+  stats[wSide].inhibitors = stats[wSide].towers>=9?2+Math.floor(Math.random()*2):1;
+  stats[lSide].inhibitors = stats[lSide].towers>=6&&Math.random()<0.4?1:0;
+  // Arautos: dois nascem na partida; quem leva é sorteado pela força
+  for(let i=0;i<2;i++){ stats[Math.random()<pBlue?'blue':'red'].heralds++; }
   const pickOf = (side,role)=> (side==='blue'?bluePicks:redPicks).find(p=>p.role===role);
   const nickOf = (teamId,role)=>{ const p=playerOfRole(teamId,role); return p?p.nick:''; };
+  // linhas por jogador (KDA acumulado dos eventos; CS/gold/dano fechados no fim)
+  const lines={blue:{},red:{}};
+  for(const side of ['blue','red']){
+    const teamId=side==='blue'?blueId:redId;
+    for(const role of ROLES){
+      const pk=pickOf(side,role);
+      lines[side][role]={role, nick:nickOf(teamId,role), champ:pk?pk.champ:'', kills:0, deaths:0, assists:0, cs:0, gold:0, damage:0, kp:0};
+    }
+  }
+  // economia: gold inicial + farm/passivo por minuto (taxa por time) + eventos
+  const econ={
+    startGold:2500,
+    blueRate: Math.round(1265 + (sb.total-sr.total)*5 + (Math.random()*60-30) + (blueWins?14:-6)),
+    redRate: Math.round(1265 + (sr.total-sb.total)*5 + (Math.random()*60-30) + (blueWins?-6:14))
+  };
   const events=[];
+  const weightedRole=(weights)=>{
+    let r=Math.random()*weights.reduce((s,w)=>s+w[1],0);
+    for(const [role,w] of weights){ r-=w; if(r<=0) return role; }
+    return weights[weights.length-1][0];
+  };
   const killEvent=(min,side,firstBlood)=>{
     const teamId = side==='blue'?blueId:redId;
-    const role = ROLES[Math.floor(Math.random()*5)];
+    const enemySide = side==='blue'?'red':'blue';
+    const role = weightedRole([['ADC',30],['MID',27],['JUNGLE',20],['TOP',16],['SUP',7]]);
+    const victimRole = weightedRole([['SUP',26],['ADC',24],['MID',20],['JUNGLE',16],['TOP',14]]);
     const pk = pickOf(side,role);
+    const nAssists = Math.random()<0.18?0:Math.random()<0.55?1:Math.random()<0.85?2:3;
+    const assistRoles = shuffle(ROLES.filter(r=>r!==role)).slice(0,nAssists);
+    const shutdown = !firstBlood && Math.random()<0.12;
+    const killGold = 300 + (firstBlood?100:0) + (shutdown?150+Math.floor(Math.random()*4)*50:0);
+    const assistGold = nAssists?150:0;
+    lines[side][role].kills++;
+    lines[enemySide][victimRole].deaths++;
+    for(const r of assistRoles) lines[side][r].assists++;
+    stats[side].assists += nAssists;
     const verbs=['garante o abate','pega a kill','finaliza a jogada','cobra o erro'];
-    events.push({min, side, kill:true, text:(firstBlood?'First blood! ':'')+`${nickOf(teamId,role)} (${pk?pk.champ:''}) ${verbs[Math.floor(Math.random()*verbs.length)]} pela ${teamById(teamId).name}.`});
+    events.push({min, side, kill:true, killerRole:role, victimRole, assistRoles, gold:killGold+assistGold,
+      text:(firstBlood?'First blood! ':'')+(shutdown?'Shutdown! ':'')+`${nickOf(teamId,role)} (${pk?pk.champ:''}) ${verbs[Math.floor(Math.random()*verbs.length)]} pela ${teamById(teamId).name}.`});
   };
   const fbSide = Math.random()<pBlue?'blue':'red';
   killEvent(3+Math.floor(Math.random()*4), fbSide, true);
+  const OBJ_GOLD={dragao:125, arauto:200, torre:450, inibidor:250, barao:1500, teamfight:0, ace:0};
   const obj=(min,side,kind)=>{
     const teamId=side==='blue'?blueId:redId;
-    const txt={dragao:`${teamById(teamId).name} faz o dragão.`,arauto:`${teamById(teamId).name} pega o Arauto do Vale.`,torre:`${teamById(teamId).name} derruba uma torre.`,barao:`${teamById(teamId).name} faz o Barão!`,teamfight:`Teamfight no rio: ${teamById(teamId).name} sai por cima.`,ace:`ACE da ${teamById(teamId).name}!`}[kind];
-    events.push({min, side, text:txt, obj:kind});
+    const txt={dragao:`${teamById(teamId).name} faz o dragão.`,arauto:`${teamById(teamId).name} pega o Arauto do Vale.`,torre:`${teamById(teamId).name} derruba uma torre.`,inibidor:`${teamById(teamId).name} derruba um inibidor!`,barao:`${teamById(teamId).name} faz o Barão!`,teamfight:`Teamfight no rio: ${teamById(teamId).name} sai por cima.`,ace:`ACE da ${teamById(teamId).name}!`}[kind];
+    events.push({min, side, text:txt, obj:kind, gold:OBJ_GOLD[kind]||0});
   };
   let dMin=6;
   const dragonSides=[...Array(stats.blue.dragons).fill('blue'),...Array(stats.red.dragons).fill('red')].sort(()=>Math.random()-0.5);
   for(const side of dragonSides){ obj(dMin, side, 'dragao'); dMin+=5+Math.floor(Math.random()*3); }
-  obj(9+Math.floor(Math.random()*4), Math.random()<pBlue?'blue':'red','arauto');
-  for(let i=0;i<Math.min(4,stats[wSide].towers);i++) obj(12+i*5+Math.floor(Math.random()*3), wSide,'torre');
-  if(stats.blue.barons) obj(22+Math.floor(Math.random()*8),'blue','barao');
-  if(stats.red.barons) obj(22+Math.floor(Math.random()*8),'red','barao');
+  const heraldSides=[...Array(stats.blue.heralds).fill('blue'),...Array(stats.red.heralds).fill('red')];
+  heraldSides.forEach((side,i)=>obj(i===0?9+Math.floor(Math.random()*4):14+Math.floor(Math.random()*4), side, 'arauto'));
+  for(const side of ['blue','red']){
+    const n=stats[side].towers;
+    for(let i=0;i<n;i++){
+      const frac=n===1?0.55:i/(n-1);
+      obj(Math.min(duration-2, Math.round(11+frac*(duration-14)+Math.random()*2)), side, 'torre');
+    }
+    for(let i=0;i<stats[side].inhibitors;i++) obj(Math.min(duration-1, duration-6+i*2+Math.floor(Math.random()*2)), side, 'inibidor');
+  }
+  if(stats.blue.barons) obj(22+Math.floor(Math.random()*Math.max(1,duration-24)),'blue','barao');
+  if(stats.red.barons) obj(22+Math.floor(Math.random()*Math.max(1,duration-24)),'red','barao');
   obj(16+Math.floor(Math.random()*8), Math.random()<pBlue?'blue':'red','teamfight');
   if(Math.random()<0.5) obj(duration-4, wSide,'ace');
   const killSides=[...Array(blueKills).fill('blue'),...Array(redKills).fill('red')];
-  // remove o first blood da conta
   killSides.splice(killSides.indexOf(fbSide),1);
   for(const side of shuffle(killSides)) killEvent(5+Math.floor(Math.random()*(duration-8)), side, false);
   events.sort((a,b)=>a.min-b.min);
-  let cb=0,cr=0;
+  // snapshots de gold/placar/objetivos evento a evento: farm acumula com o tempo,
+  // abates e objetivos entram no minuto em que acontecem
+  let cb=0,cr=0,eventGold={blue:0,red:0};
+  const objCount={blue:{dragons:0,heralds:0,barons:0,towers:0,inhibitors:0},red:{dragons:0,heralds:0,barons:0,towers:0,inhibitors:0}};
+  const objKey={dragao:'dragons',arauto:'heralds',barao:'barons',torre:'towers',inibidor:'inhibitors'};
   for(const e of events){
     if(e.kill){ if(e.side==='blue')cb++;else cr++; }
+    if(e.obj&&objKey[e.obj]) objCount[e.side][objKey[e.obj]]++;
+    eventGold[e.side]+=e.gold||0;
     e.bk=cb; e.rk=cr;
+    e.bg=Math.round(econ.startGold+econ.blueRate*e.min+eventGold.blue);
+    e.rg=Math.round(econ.startGold+econ.redRate*e.min+eventGold.red);
+    e.ob={...objCount.blue}; e.or={...objCount.red};
   }
-  events.push({min:duration, side:wSide, bk:blueKills, rk:redKills, text:`Nexus destruído. ${teamById(winner).name} vence a partida!`, obj:'nexus'});
-  const mvpRole = ['ADC','MID','JUNGLE','TOP','SUP'][Math.floor(Math.random()*5)];
-  const mvpPick = pickOf(wSide,mvpRole);
+  const finalGold={
+    blue:Math.round(econ.startGold+econ.blueRate*duration+eventGold.blue),
+    red:Math.round(econ.startGold+econ.redRate*duration+eventGold.red)
+  };
+  stats.blue.gold=finalGold.blue; stats.red.gold=finalGold.red;
+  events.push({min:duration, side:wSide, bk:blueKills, rk:redKills, bg:finalGold.blue, rg:finalGold.red,
+    ob:{...objCount.blue}, or:{...objCount.red},
+    text:`Nexus destruído. ${teamById(winner).name} vence a partida!`, obj:'nexus', gold:0});
+  // CS, gold e dano por jogador, somando exatamente o total do time
+  for(const side of ['blue','red']){
+    const teamKills=side==='blue'?blueKills:redKills;
+    const farmFactor=(side===wSide?1.04:0.97);
+    let csTotal=0, dmgTotal=0;
+    for(const role of ROLES){
+      const ln=lines[side][role];
+      ln.cs=Math.round(ROLE_CS_RATE[role]*duration*farmFactor*(0.92+Math.random()*0.16));
+      ln.damage=Math.round(ROLE_DMG_RATE[role]*duration*farmFactor*(0.75+Math.random()*0.55)*(1+(ln.kills+ln.assists)*0.012));
+      ln.kp=teamKills?Math.round((ln.kills+ln.assists)/teamKills*100):0;
+      csTotal+=ln.cs; dmgTotal+=ln.damage;
+    }
+    stats[side].cs=csTotal; stats[side].damage=dmgTotal;
+    let assigned=0;
+    ROLES.forEach((role,i)=>{
+      const ln=lines[side][role];
+      if(i===ROLES.length-1){ ln.gold=stats[side].gold-assigned; }
+      else{
+        ln.gold=Math.round(stats[side].gold*ROLE_GOLD_SHARE[role]*(0.94+Math.random()*0.12)+ln.kills*140+ln.assists*55);
+        assigned+=ln.gold;
+      }
+    });
+  }
+  const playerStats={blue:ROLES.map(r=>lines.blue[r]), red:ROLES.map(r=>lines.red[r])};
+  // MVP pela linha estatística do time vencedor: KDA, participação, dano e gold
+  let mvpLine=null, mvpScore=-1;
+  for(const ln of playerStats[wSide]){
+    const score=ln.kills*3+ln.assists*1.6-ln.deaths*1.4+ln.kp*0.06+ln.damage/4000+ln.gold/6000;
+    if(score>mvpScore){ mvpScore=score; mvpLine=ln; }
+  }
   return {
     blue:blueId, red:redId, bluePicks, redPicks, winner, loser,
-    blueKills, redKills, duration, stats, events, pBlue,
-    mvp:{nick:nickOf(winner,mvpRole), champ:mvpPick?mvpPick.champ:'', teamId:winner},
+    blueKills, redKills, duration, stats, events, pBlue, econ, playerStats,
+    mvp:{nick:mvpLine.nick, champ:mvpLine.champ, teamId:winner, kills:mvpLine.kills, deaths:mvpLine.deaths, assists:mvpLine.assists, cs:mvpLine.cs, gold:mvpLine.gold, damage:mvpLine.damage, kp:mvpLine.kp},
     shown:0, finished:false
   };
 }
@@ -412,21 +504,23 @@ function applyPendingResult(){
     s.games.push({blue:m.blue, red:m.red, winner:m.winner, blueKills:m.blueKills, redKills:m.redKills, duration:m.duration, playoff:true});
     state.results.push({round:0, playoff:true, blue:m.blue, red:m.red, winner:m.winner, blueKills:m.blueKills, redKills:m.redKills, duration:m.duration});
     const winsA=s.games.filter(g=>g.winner===s.a).length, winsB=s.games.filter(g=>g.winner===s.b).length;
-    if(winsA>=2||winsB>=2){
-      s.winner = winsA>=2?s.a:s.b;
+    const needed=seriesWinsNeeded(s);
+    if(winsA>=needed||winsB>=needed){
+      s.winner = winsA>=needed?s.a:s.b;
       advancePlayoffs();
     }
   }
   ui.atMenu=false; ui.tab='inicio';
   save(); render();
 }
+function seriesWinsNeeded(series){ return ((series.bestOf||(series.name==='Final'?5:3))===5)?3:2; }
 function startPlayoffs(){
   const top=standings().slice(0,4).map(r=>r.id);
   state.playoffs={
     stage:'semi',
     series:[
-      {name:'Semifinal 1', a:top[0], b:top[3], games:[], winner:null},
-      {name:'Semifinal 2', a:top[1], b:top[2], games:[], winner:null}
+      {name:'Semifinal 1', bestOf:3, a:top[0], b:top[3], games:[], winner:null},
+      {name:'Semifinal 2', bestOf:3, a:top[1], b:top[2], games:[], winner:null}
     ]
   };
 }
@@ -434,7 +528,7 @@ function advancePlayoffs(){
   const p=state.playoffs;
   if(p.stage==='semi' && p.series.every(s=>s.winner)){
     p.stage='final';
-    p.series.push({name:'Final', a:p.series[0].winner, b:p.series[1].winner, games:[], winner:null});
+    p.series.push({name:'Final', bestOf:5, a:p.series[0].winner, b:p.series[1].winner, games:[], winner:null});
   }else if(p.stage==='final'){
     const final=p.series[2];
     if(final.winner){
@@ -461,7 +555,8 @@ function simulateAiSeries(series){
     state.results.push({round:0, playoff:true, ...r});
     const winsA=series.games.filter(g=>g.winner===series.a).length;
     const winsB=series.games.filter(g=>g.winner===series.b).length;
-    if(winsA>=2||winsB>=2) series.winner=winsA>=2?series.a:series.b;
+    const needed=seriesWinsNeeded(series);
+    if(winsA>=needed||winsB>=needed) series.winner=winsA>=needed?series.a:series.b;
   }
   advancePlayoffs();
 }
@@ -615,11 +710,11 @@ function homeScreen(){
 function playoffPanel(){
   const p=state.playoffs;
   const np=nextUserPlayoffSeries();
-  return `<section class="panel"><h2>Playoffs — melhor de 3</h2>
+  return `<section class="panel"><h2>Playoffs — semifinal MD3, final MD5</h2>
   ${p.series.map((s,i)=>{
     const wa=s.games.filter(g=>g.winner===s.a).length, wb=s.games.filter(g=>g.winner===s.b).length;
     const mine=s.a===state.userTeamId||s.b===state.userTeamId;
-    return `<h3>${esc(s.name)}</h3>
+    return `<h3>${esc(s.name)} <span class="small muted">— MD${(s.bestOf||(s.name==='Final'?5:3))}</span></h3>
     <div class="fixture"><span>${teamTag(s.a)}</span><span class="raj" style="font-weight:700;font-size:20px">${wa} × ${wb}</span><span>${teamTag(s.b)}</span>
     ${s.winner?`<span class="small muted">${esc(teamById(s.winner).name)} avançou</span>`:''}</div>
     ${s.games.map((g,gi)=>`<div class="fixture small"><span class="muted">Jogo ${gi+1}</span><span>${esc(teamById(g.blue).name)} ${g.blueKills} × ${g.redKills} ${esc(teamById(g.red).name)}</span><span class="muted">${esc(teamById(g.winner).name)} venceu</span></div>`).join('')}
@@ -686,7 +781,8 @@ function patchScreen(){
   <h3>Liga e playoffs</h3>
   <ul>
     <li>Liga de 10 times em turno e returno: 18 rodadas.</li>
-    <li>Os 4 primeiros vão ao playoff em melhor de 3, com draft novo a cada jogo.</li>
+    <li>Os 4 primeiros vão ao playoff: semifinal em MD3 (melhor de 3) e final em MD5 (melhor de 5), com draft novo a cada jogo da série.</li>
+    <li>Estatísticas detalhadas nas partidas: gold total de cada time e diferença de gold exata em destaque, gráfico da diferença ao longo do jogo, K/D/A, CS, gold, dano e participação por jogador, dragões, Arautos, Barões, torres e inibidores — tudo amarrado aos eventos da partida.</li>
     <li>Histórico de temporadas preservado. A temporada salva sozinha no navegador, até no meio do draft.</li>
   </ul>
   <h3>Interface</h3>
@@ -814,13 +910,141 @@ function champDraftScreen(){
     <button class="btn" data-action="cd-confirm" data-role="${pickRole||''}">${type==='ban'?'Banir':'Pickar'} ${esc(sel.name)}</button>
   </div></div>`:''}`;
 }
+
+/* ---------- estatísticas da partida (gold preciso) ---------- */
+function matchSnapshot(m, shownEvents){
+  // Deriva o estado estatístico dos eventos já mostrados; partidas salvas de
+  // versões anteriores (sem econ) ganham uma economia equivalente na hora.
+  const econ=m.econ||{startGold:2500,blueRate:1330,redRate:1330};
+  const last=shownEvents[shownEvents.length-1];
+  const clock=m.finished?m.duration:(last?last.min:0);
+  let eventGold={blue:0,red:0};
+  const counts={blue:{kills:0,deaths:0,assists:0,dragons:0,heralds:0,barons:0,towers:0,inhibitors:0},
+                red:{kills:0,deaths:0,assists:0,dragons:0,heralds:0,barons:0,towers:0,inhibitors:0}};
+  const objKey={dragao:'dragons',arauto:'heralds',barao:'barons',torre:'towers',inibidor:'inhibitors'};
+  const objGold={dragao:125,arauto:200,torre:450,inibidor:250,barao:1500};
+  const kda={blue:{},red:{}};
+  for(const side of ['blue','red']) for(const r of ROLES) kda[side][r]={kills:0,deaths:0,assists:0};
+  for(const e of shownEvents){
+    const g=(e.gold!=null)?e.gold:(e.kill?450:(objGold[e.obj]||0));
+    eventGold[e.side]+=g;
+    if(e.kill){
+      counts[e.side].kills++; counts[e.side==='blue'?'red':'blue'].deaths++;
+      if(e.killerRole){ kda[e.side][e.killerRole].kills++; }
+      if(e.victimRole){ kda[e.side==='blue'?'red':'blue'][e.victimRole].deaths++; }
+      for(const r of (e.assistRoles||[])){ kda[e.side][r].assists++; counts[e.side].assists++; }
+    }
+    if(e.obj&&objKey[e.obj]) counts[e.side][objKey[e.obj]]++;
+  }
+  if(m.finished&&m.stats){
+    for(const side of ['blue','red']){
+      counts[side].assists=m.stats[side].assists||counts[side].assists;
+      counts[side].heralds=(m.stats[side].heralds!=null)?m.stats[side].heralds:counts[side].heralds;
+      counts[side].inhibitors=(m.stats[side].inhibitors!=null)?m.stats[side].inhibitors:counts[side].inhibitors;
+    }
+  }
+  const gold={
+    blue:(m.finished&&m.stats&&m.stats.blue.gold)?m.stats.blue.gold:Math.round(econ.startGold+econ.blueRate*clock+eventGold.blue),
+    red:(m.finished&&m.stats&&m.stats.red.gold)?m.stats.red.gold:Math.round(econ.startGold+econ.redRate*clock+eventGold.red)
+  };
+  // CS/dano/gold por jogador: final exato; ao vivo, proporcional ao relógio
+  const frac=m.duration?Math.min(1,clock/m.duration):0;
+  const players={blue:[],red:[]};
+  for(const side of ['blue','red']){
+    const teamId=side==='blue'?m.blue:m.red;
+    const picks=side==='blue'?m.bluePicks:m.redPicks;
+    const finalLines=(m.playerStats&&m.playerStats[side])||null;
+    players[side]=ROLES.map(role=>{
+      const pk=picks.find(p=>p.role===role);
+      const pl=playerOfRole(teamId,role);
+      const fin=finalLines?finalLines.find(l=>l.role===role):null;
+      const live=kda[side][role];
+      const teamKills=counts[side].kills;
+      const k=m.finished&&fin?fin.kills:live.kills;
+      const d=m.finished&&fin?fin.deaths:live.deaths;
+      const a=m.finished&&fin?fin.assists:live.assists;
+      return {role, nick:pl?pl.nick:(fin?fin.nick:''), champ:pk?pk.champ:(fin?fin.champ:''),
+        kills:k, deaths:d, assists:a,
+        cs:fin?Math.round(fin.cs*(m.finished?1:frac)):Math.round(ROLE_CS_RATE[role]*clock),
+        gold:fin?(m.finished?fin.gold:Math.round(gold[side]*ROLE_GOLD_SHARE[role])):Math.round(gold[side]*ROLE_GOLD_SHARE[role]),
+        damage:fin?Math.round(fin.damage*(m.finished?1:frac)):Math.round(ROLE_DMG_RATE[role]*clock),
+        kp:teamKills?Math.round((k+a)/teamKills*100):0};
+    });
+  }
+  const totals={
+    blue:{...counts.blue, gold:gold.blue, cs:players.blue.reduce((s,p)=>s+p.cs,0), damage:players.blue.reduce((s,p)=>s+p.damage,0)},
+    red:{...counts.red, gold:gold.red, cs:players.red.reduce((s,p)=>s+p.cs,0), damage:players.red.reduce((s,p)=>s+p.damage,0)}
+  };
+  if(m.finished&&m.stats){
+    for(const side of ['blue','red']){
+      if(m.stats[side].cs) totals[side].cs=m.stats[side].cs;
+      if(m.stats[side].damage) totals[side].damage=m.stats[side].damage;
+    }
+  }
+  return {clock, gold, diff:gold.blue-gold.red, totals, players};
+}
+function goldGraph(m, shownEvents){
+  const econ=m.econ||{startGold:2500,blueRate:1330,redRate:1330};
+  const pts=[{min:0,diff:0}];
+  let eg={blue:0,red:0};
+  const objGold={dragao:125,arauto:200,torre:450,inibidor:250,barao:1500};
+  for(const e of shownEvents){
+    if(e.obj==='nexus') continue;
+    eg[e.side]+=(e.gold!=null)?e.gold:(e.kill?450:(objGold[e.obj]||0));
+    const bg=(e.bg!=null)?e.bg:Math.round(econ.startGold+econ.blueRate*e.min+eg.blue);
+    const rg=(e.rg!=null)?e.rg:Math.round(econ.startGold+econ.redRate*e.min+eg.red);
+    pts.push({min:e.min,diff:bg-rg});
+  }
+  if(m.finished&&m.stats&&m.stats.blue.gold) pts.push({min:m.duration,diff:m.stats.blue.gold-m.stats.red.gold});
+  const W=640,H=110,PAD=8;
+  const maxAbs=Math.max(1000,...pts.map(p=>Math.abs(p.diff)));
+  const x=min=>PAD+(min/Math.max(m.duration,1))*(W-2*PAD);
+  const y=diff=>H/2-(diff/maxAbs)*(H/2-PAD);
+  const line=pts.map(p=>`${x(p.min).toFixed(1)},${y(p.diff).toFixed(1)}`).join(' ');
+  const area=`${x(0).toFixed(1)},${(H/2).toFixed(1)} ${line} ${x(pts[pts.length-1].min).toFixed(1)},${(H/2).toFixed(1)}`;
+  const lastDiff=pts[pts.length-1].diff;
+  return `<div class="gold-graph"><div class="small muted">Diferença de gold ao longo da partida — acima da linha, vantagem da ${esc(teamById(m.blue).name)}; abaixo, da ${esc(teamById(m.red).name)}. Pico: ${fmtGold(maxAbs)} de gold.</div>
+  <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Gráfico da diferença de gold">
+    <polygon points="${area}" fill="${lastDiff>=0?'rgba(10,200,185,.18)':'rgba(232,64,87,.18)'}"></polygon>
+    <line x1="${PAD}" y1="${H/2}" x2="${W-PAD}" y2="${H/2}" stroke="#3a4a68" stroke-width="1"></line>
+    <polyline points="${line}" fill="none" stroke="${lastDiff>=0?'#0ac8b9':'#e84057'}" stroke-width="2.5"></polyline>
+  </svg></div>`;
+}
+function matchStatsHtml(m, snap){
+  const b=snap.totals.blue, r=snap.totals.red;
+  const row=(label,bv,rv,fmt)=>`<tr><td class="num ${bv>rv?'stat-lead-b':''}">${fmt?fmt(bv):bv}</td><td class="stat-label">${label}</td><td class="num ${rv>bv?'stat-lead-r':''}">${fmt?fmt(rv):rv}</td></tr>`;
+  const playerTable=(side)=>{
+    const teamId=side==='blue'?m.blue:m.red;
+    return `<div class="side-col ${side}"><div>${teamTag(teamId)}</div>
+    <div class="table-scroll"><table class="player-stats"><thead><tr><th>Jogador</th><th class="num">K/D/A</th><th class="num">CS</th><th class="num">Gold</th><th class="num">Dano</th><th class="num">KP</th></tr></thead>
+    <tbody>${snap.players[side].map(p=>`<tr><td>${champIcon(p.champ,'sm')} <strong>${esc(p.nick)}</strong><br><span class="small muted">${esc(p.champ)} · ${ROLE_LABEL[p.role]}</span></td>
+      <td class="num">${p.kills}/${p.deaths}/${p.assists}</td><td class="num">${p.cs}</td><td class="num">${fmtGold(p.gold)}</td><td class="num">${fmtGold(p.damage)}</td><td class="num">${p.kp}%</td></tr>`).join('')}</tbody></table></div></div>`;
+  };
+  return `<h3>Estatísticas ${m.finished?'finais':'da partida'}</h3>
+  <table class="team-stats"><tbody>
+    ${row('Gold total',b.gold,r.gold,fmtGold)}
+    ${row('Abates',b.kills,r.kills)}
+    ${row('Mortes',b.deaths,r.deaths)}
+    ${row('Assistências',b.assists,r.assists)}
+    ${row('Dragões',b.dragons,r.dragons)}
+    ${row('Arautos',b.heralds,r.heralds)}
+    ${row('Barões',b.barons,r.barons)}
+    ${row('Torres',b.towers,r.towers)}
+    ${row('Inibidores',b.inhibitors,r.inhibitors)}
+    ${row('CS (farm)',b.cs,r.cs,fmtGold)}
+    ${row('Dano a campeões',b.damage,r.damage,fmtGold)}
+  </tbody></table>
+  <div class="draft-cols" style="margin-top:10px">${playerTable('blue')}${playerTable('red')}</div>`;
+}
 function matchScreen(){
   const m=state.pending;
   const shown=m.events.slice(0,m.shown);
   const last=shown[shown.length-1];
   const bk=m.finished?m.blueKills:(last?last.bk:0), rk=m.finished?m.redKills:(last?last.rk:0);
   const clock=m.finished?m.duration:(last?last.min:0);
-  const goldAdv=Math.round((bk-rk)*0.35 + (m.winner===m.blue?1:-1)*(clock/Math.max(m.duration,1))*2.4);
+  const snap=matchSnapshot(m, shown);
+  const goldDiff=snap.diff;
+  const diffLabel=goldDiff===0?'Gold empatado':`Diferença de gold: ${esc(teamById(goldDiff>0?m.blue:m.red).name)} +${fmtGold(Math.abs(goldDiff))}`;
   const picksCol=(side)=>{
     const teamId=side==='blue'?m.blue:m.red;
     const picks=side==='blue'?m.bluePicks:m.redPicks;
@@ -835,20 +1059,23 @@ function matchScreen(){
   return `${header()}${tabs()}
   <section class="panel"><h2>${m.context&&m.context.type==='playoff'?'Partida de playoff':'Partida da rodada '+state.round}</h2>
   <div class="scoreboard">
-    <div>${teamTag(m.blue,true)}<div class="kills" style="color:var(--blue)">${bk}</div></div>
-    <div><div class="clock">${clock}:00</div><div class="small muted">vantagem de ouro: ${goldAdv===0?'empatado':(goldAdv>0?esc(teamById(m.blue).name):esc(teamById(m.red).name))+' +'+Math.abs(goldAdv).toFixed(1)+'k'}</div>
+    <div>${teamTag(m.blue,true)}<div class="kills" style="color:var(--blue)">${bk}</div><div class="team-gold" style="color:var(--blue)">${fmtGold(snap.gold.blue)} de gold</div></div>
+    <div><div class="clock">${clock}:00</div><div class="gold-diff">${diffLabel}</div>
     <div class="small muted">pré-jogo: ${esc(teamById(m.blue).name)} ${Math.round(m.pBlue*100)}% × ${Math.round((1-m.pBlue)*100)}% ${esc(teamById(m.red).name)}</div></div>
-    <div>${teamTag(m.red,true)}<div class="kills" style="color:var(--red)">${rk}</div></div>
+    <div>${teamTag(m.red,true)}<div class="kills" style="color:var(--red)">${rk}</div><div class="team-gold" style="color:var(--red)">${fmtGold(snap.gold.red)} de gold</div></div>
   </div>
   ${!m.finished?`<p style="text-align:center"><button class="btn ghost sm" data-action="speed">${ui.speed2x?'Velocidade normal':'Velocidade 2x'}</button>
   <button class="btn ghost sm" data-action="skip-match">Pular pro resultado</button></p>`:''}
   <div class="draft-cols">${picksCol('blue')}${picksCol('red')}</div>
+  ${goldGraph(m, shown)}
+  ${matchStatsHtml(m, snap)}
   <h3>Eventos</h3>
-  <div class="events">${[...shown].reverse().map(e=>`<div class="event"><span class="min">${e.min}′</span><span>${esc(e.text)}</span><span class="muted small" style="margin-left:auto">${e.bk} × ${e.rk}</span></div>`).join('')||'<p class="muted">A partida vai começar…</p>'}</div>
+  <div class="events">${[...shown].reverse().map(e=>`<div class="event"><span class="min">${e.min}′</span><span>${esc(e.text)}</span><span class="muted small" style="margin-left:auto">${e.bk} × ${e.rk}${(e.bg!=null&&e.rg!=null)?` · gold ${e.bg===e.rg?'empatado':(e.bg>e.rg?'+':'−')+fmtGold(Math.abs(e.bg-e.rg))+' '+(e.bg>e.rg?esc(teamById(m.blue).name):esc(teamById(m.red).name))}`:''}</span></div>`).join('')||'<p class="muted">A partida vai começar…</p>'}</div>
   ${m.finished?`<div class="result-banner"><div class="big ${userWon?'win':'loss'}">${userWon?'Vitória':'Derrota'}</div>
     <p>${teamTag(m.blue)} <strong>${m.blueKills} × ${m.redKills}</strong> ${teamTag(m.red)}</p>
-    <p class="muted">Dragões ${m.stats.blue.dragons} × ${m.stats.red.dragons} · Barões ${m.stats.blue.barons} × ${m.stats.red.barons} · Torres ${m.stats.blue.towers} × ${m.stats.red.towers} · ${m.duration} minutos</p>
-    <p>MVP: <strong>${esc(m.mvp.nick)}</strong> (${esc(m.mvp.champ)}) — ${esc(teamById(m.mvp.teamId).name)}</p>
+    <p class="gold-diff">${diffLabel}</p>
+    <p class="muted">Gold ${fmtGold(snap.gold.blue)} × ${fmtGold(snap.gold.red)} · Dragões ${snap.totals.blue.dragons} × ${snap.totals.red.dragons} · Arautos ${snap.totals.blue.heralds} × ${snap.totals.red.heralds} · Barões ${snap.totals.blue.barons} × ${snap.totals.red.barons} · Torres ${snap.totals.blue.towers} × ${snap.totals.red.towers} · Inibidores ${snap.totals.blue.inhibitors} × ${snap.totals.red.inhibitors} · ${m.duration} minutos</p>
+    <p>MVP: <strong>${esc(m.mvp.nick)}</strong> (${esc(m.mvp.champ)}) — ${esc(teamById(m.mvp.teamId).name)}${m.mvp.kills!=null?` · ${m.mvp.kills}/${m.mvp.deaths}/${m.mvp.assists} · ${m.mvp.cs} de CS · ${fmtGold(m.mvp.gold)} de gold · ${fmtGold(m.mvp.damage)} de dano · ${m.mvp.kp}% de participação`:''}</p>
     <button class="btn" data-action="apply-result">Continuar</button></div>`:''}
   </section>${footer()}${menuBar()}`;
 }
@@ -888,7 +1115,7 @@ function synergiesScreenBody(){
 }
 function patchScreenBody(){
   return `<section class="panel"><h2>Patch Notes — 0.2</h2>
-  <p>10 organizações do CBLOL com logos oficiais, pool de 100 pro players com overall, snake draft de players, 173 campeões do patch 16.24.1 sem overall, ${SYNERGIES.length} sinergias conhecidas, liga de 18 rodadas e playoffs em melhor de 3 com draft novo a cada jogo. A temporada salva sozinha no navegador.</p>
+  <p>10 organizações do CBLOL com logos oficiais, pool de 100 pro players com overall, snake draft de players, 173 campeões do patch 16.24.1 sem overall, ${SYNERGIES.length} sinergias conhecidas, liga de 18 rodadas e playoffs com semifinal MD3 e final MD5, draft novo a cada jogo. A temporada salva sozinha no navegador.</p>
   </section>${footer()}`;
 }
 function bindInputs(){
