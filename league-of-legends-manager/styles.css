@@ -72,7 +72,8 @@ tr.top4 td:first-child{border-left:3px solid var(--blue)}
 .order-strip .slot img{height:18px;max-width:26px;object-fit:contain}
 .order-strip .slot.now{border-color:var(--gold);color:var(--gold2)}
 .draft-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-@media(max-width:640px){.draft-cols{grid-template-columns:1fr 1fr;gap:8px}.wrap{padding:10px 8px 96px}.topbar h1{font-size:21px}}
+.draft-board-top{margin:10px 0 4px}
+@media(max-width:640px){.draft-cols{grid-template-columns:1fr 1fr;gap:8px}.draft-board-top .side-col{padding:7px}.draft-board-top .pick-row{min-height:36px;padding:3px 0;gap:5px;font-size:12px}.draft-board-top .pick-row .rl{width:30px;font-size:10px}.draft-board-top .champ-ic{width:32px;height:32px}.draft-board-top .ban-slot{width:26px;height:26px}.draft-board-top .team-tag .frame{width:28px;height:28px}.draft-board-top .team-tag img{max-width:22px;max-height:22px}.wrap{padding:10px 8px 96px}.topbar h1{font-size:21px}}
 .side-col{background:var(--panel);border:1px solid var(--line);padding:10px}
 .side-col.blue{border-top:3px solid var(--blue)} .side-col.red{border-top:3px solid var(--red)}
 .pick-row{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px dashed #16213a;font-size:14px;min-height:44px}

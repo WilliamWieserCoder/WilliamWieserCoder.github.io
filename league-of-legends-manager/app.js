@@ -693,6 +693,7 @@ function patchScreen(){
   <ul>
     <li>Tema escuro, tela de escolha de organização compacta e botão “← Menu principal” nos drafts e na partida.</li>
     <li>Velocidade normal ou 2x no draft de players e na partida.</li>
+    <li>No draft de campeões, o quadro dos dois elencos — quem pickou e quem baniu quem — fica no topo da tela, visível de cara.</li>
   </ul>
   <h3>Recomeçar</h3>
   <p class="muted">Apaga a temporada salva neste navegador e volta para a escolha da organização.</p>
@@ -770,6 +771,7 @@ function champDraftScreen(){
   <section class="panel ${myTurn?'turn-glow':''}"><h2>Draft de campeões — passo ${d.step+1} de 20</h2>
   <p>${myTurn?`<strong>Tua vez de ${type==='ban'?'banir':'pickar'}!</strong>`:`${teamTag(turnTeam)} está ${type==='ban'?'banindo':'pickando'}…`}</p>
   ${d.lastAction?`<p class="small muted">${esc(d.lastAction)}</p>`:''}
+  <div class="draft-cols draft-board-top">${sideCol('blue')}${sideCol('red')}</div>
   <div class="strength"><div class="bar"><div class="fill" style="width:${Math.round(pBlue*100)}%"></div></div>
   <div class="lbls"><span style="color:var(--blue)">${esc(teamById(d.blue).name)} ${Math.round(pBlue*100)}%</span>
   <span class="muted small">chance de vitória</span>
@@ -785,7 +787,6 @@ function champDraftScreen(){
   ${myStrength.warnings.map(w=>`<p class="warn">⚠ ${esc(w)}</p>`).join('')}
   ${myStrength.syn.length?`<p class="small">Sinergias ativas: ${myStrength.syn.map(s=>`<span class="badge syn">⚡ ${esc(s.a)} + ${esc(s.b)}</span>`).join(' ')}</p>`:''}
   </div>
-  <div class="draft-cols">${sideCol('blue')}${sideCol('red')}</div>
   <div class="filters">
     <input id="cd-search" type="search" placeholder="Buscar campeão…" value="${esc(ui.cdSearch)}">
     ${['TODAS',...ROLES].map(r=>`<button class="chip ${ui.cdRole===r?'on':''}" data-action="cd-role" data-role="${r}">${r==='TODAS'?'Todas':ROLE_LABEL[r]}</button>`).join('')}
