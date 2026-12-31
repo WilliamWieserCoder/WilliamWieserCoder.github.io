@@ -48,6 +48,8 @@ function clearSave(){
   state = null;
   try{ localStorage.removeItem(SAVE_KEY); }catch(e){}
   ui.atMenu = false; ui.tab = 'inicio'; ui.selectedOrg = null;
+  ui.pdSearch=''; ui.pdRole='TODAS'; ui.cdSearch=''; ui.cdRole='TODAS';
+  ui.cdMode=null; ui.cdSelected=null; ui.cdPickRole=null; ui.leagueRound=null;
   stopTimers(); render();
 }
 function stopTimers(){ clearTimeout(aiTimer); clearTimeout(matchTimer); aiTimer=null; matchTimer=null; }
@@ -608,6 +610,13 @@ function continueCard(){
   return `<section class="panel turn-glow"><h2>${what}</h2><p class="muted">Nada se perdeu: volta exatamente de onde parou.</p>
   <button class="btn" data-action="continue">${label}</button></section>`;
 }
+function careerPanel(){
+  if(!state) return '';
+  return `<section class="panel"><h2>Carreira</h2>
+  <p class="muted">Tu está comandando o <strong>${esc(teamById(state.userTeamId).name)}</strong> na temporada ${state.season}. Para começar do zero com outra organização, encerra esta carreira e volta para a escolha do time.</p>
+  <button class="btn danger" data-action="end-career">Encerrar carreira e escolher outro time</button>
+  </section>`;
+}
 function standingsTable(compact){
   const rows=standings();
   const list=compact?rows.slice(0,10):rows;
@@ -705,6 +714,7 @@ function homeScreen(){
   ${state.history.length?`<section class="panel"><h2>Histórico</h2>
     ${[...state.history].reverse().map(h=>`<div class="fixture"><span>Temporada ${h.season}</span><span>${teamTag(h.championId)}</span><span class="muted">Tua colocação: ${esc(h.placement)}</span></div>`).join('')}
     </section>`:''}
+  ${careerPanel()}
   ${footer()}`;
 }
 function playoffPanel(){
@@ -790,10 +800,11 @@ function patchScreen(){
     <li>Tema escuro, tela de escolha de organização compacta e botão “← Menu principal” nos drafts e na partida.</li>
     <li>Velocidade normal ou 2x no draft de players e na partida.</li>
     <li>No draft de campeões, o quadro dos dois elencos — quem pickou e quem baniu quem — fica no topo da tela, visível de cara.</li>
+    <li>Botão “Encerrar carreira e escolher outro time” no menu principal (Início) e aqui nas Patch Notes: pede confirmação, apaga a carreira salva e volta para a escolha da organização, que nem no Mini Manager.</li>
   </ul>
-  <h3>Recomeçar</h3>
-  <p class="muted">Apaga a temporada salva neste navegador e volta para a escolha da organização.</p>
-  <button class="btn danger" data-action="restart">Reiniciar o jogo</button>
+  <h3>Encerrar carreira</h3>
+  <p class="muted">Encerra a carreira atual, apaga a temporada e o histórico salvos neste navegador e volta para a escolha da organização, para começar do zero com outro time. Pede confirmação antes de apagar.</p>
+  <button class="btn danger" data-action="end-career">Encerrar carreira e escolher outro time</button>
   </section>${footer()}`;
 }
 function champDraftScreen(){
@@ -1182,8 +1193,10 @@ document.addEventListener('click', e=>{
   }
   else if(a==='apply-result'){ applyPendingResult(); }
   else if(a==='new-season'){ newSeasonFromChampion(); }
-  else if(a==='restart'){
-    if(confirm('Reiniciar o jogo? A temporada salva neste navegador será apagada.')) clearSave();
+  else if(a==='end-career' || a==='restart'){
+    const teamName = state ? teamById(state.userTeamId).name : '';
+    const season = state ? state.season : '';
+    if(confirm(`Encerrar a carreira no ${teamName}?\n\nA temporada ${season}, o elenco e o histórico salvos neste navegador serão apagados, e tu volta para a escolha da organização para começar uma carreira nova com outro time.`)) clearSave();
   }
 });
 

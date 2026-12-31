@@ -13,6 +13,7 @@ Manager de League of Legends com as organizações do CBLOL. O draft é o coraç
 - **Liga de 10 times** em turno e returno, 18 rodadas, classificação por vitórias e saldo de abates.
 - **Playoffs** com os 4 primeiros com semifinal em MD3 e final em MD5, draft novo a cada jogo da série.
 - **Histórico de temporadas** preservado e salvamento automático no navegador, até no meio do draft.
+- **Encerrar carreira** pelo menu principal: com confirmação, apaga a carreira salva e volta para a escolha da organização, para começar do zero com outro time.
 
 ## Tecnologia
 
