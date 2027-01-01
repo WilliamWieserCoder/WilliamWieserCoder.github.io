@@ -1,6 +1,6 @@
 # League of Legends Manager
 
-Manager de League of Legends com as organizações do CBLOL. O draft é o coração do jogo: primeiro o draft de coach, depois o snake draft de pro players monta os elencos da temporada, e cada partida se decide no draft de campeões, com bans, picks e sinergias conhecidas valendo bônus.
+Manager de League of Legends com as organizações do CBLOL. O draft é o coração do jogo: primeiro o draft de coach, depois o snake draft de pro players monta os elencos da temporada, e cada partida se decide no draft de campeões, com bans, picks e sinergias conhecidas valendo bônus — e o overall é vivo: a forma de cada player sobe e desce com o desempenho a cada rodada.
 
 **Jogar:** https://williamwiesercoder.github.io/league-of-legends-manager/
 
@@ -9,6 +9,7 @@ Manager de League of Legends com as organizações do CBLOL. O draft é o coraç
 - **10 organizações do CBLOL** com as logos oficiais: LOUD, paiN Gaming, FURIA, RED Canids, Vivo Keyd Stars, Fluxo W7M, LØS, KaBuM! Esports, INTZ e Liberty.
 - **Draft de coach** como primeira escolha da temporada: pool de 20 coaches reais do cenário brasileiro/CBLOL (Stardust, Peter Dun, Xero, Abaxial, Maestro, Raise, Turtle, Sarkis, Von, Aoshi, Sephis, Enatron, tockers, Coelho, Thinkcard, Smiley, Shini, furyz, Samyy e Kalec), cada um com overall e mentalidade — criativo de draft, disciplinado/scaling, foco em objetivos ou agressivo/early game. Uma rodada na ordem inicial, sem inverter; a IA compete e pode roubar o coach desejado. O overall entra na força do time (componente “Coach” na decomposição), a mentalidade dá bônus quando a composição combina com o estilo (selo do coach) e pesa nas estatísticas da partida. Save antigo sem coach recebe coaches livres sem perder a temporada.
 - **Snake draft de players** no início de cada temporada: pool de 100 pro players conhecidos do cenário brasileiro, 20 por rota, cada um com overall e pool de 3 campeões. A IA monta os outros 9 elencos competindo pelos mesmos nomes.
+- **Overall vivo (forma):** o overall base não muda e é o que aparece no draft de players, mas a forma de cada player sobe e desce um pouquinho a cada partida conforme o desempenho (KDA, participação em abates, dano, MVP; partida apagada e derrota pesada derrubam), no máximo 4 pontos acima ou abaixo do base, com retorno gradual ao base. O overall atual aparece em destaque com setinha verde/vermelha (▲/▼) no elenco, na classificação e nos quadros do draft, vale na força do time para todos os 10 times (inclusive jogos IA×IA e playoffs) e zera na virada de temporada. Save antigo entra com forma 0.
 - **Draft de campeões competitivo** em 20 passos, lado azul e lado vermelho, com 173 campeões do patch 16.24.1. Campeão não tem overall: a força vem do player, da sinergia, da composição e do matchup.
 - **Sinergias conhecidas** valendo bônus no draft, com decomposição da força dos dois lados e avisos de composição.
 - **Liga de 10 times** em turno e returno, 18 rodadas, classificação por vitórias e saldo de abates.
