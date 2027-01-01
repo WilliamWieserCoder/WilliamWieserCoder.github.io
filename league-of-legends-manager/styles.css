@@ -135,3 +135,15 @@ tr.top4 td:first-child{border-left:3px solid var(--blue)}
 .player-stats{font-size:13px;min-width:340px}
 .player-stats td{padding:5px 6px;vertical-align:middle}
 @media(max-width:640px){.gold-diff{font-size:16px}.team-gold{font-size:14px}.player-stats{font-size:12px;min-width:320px}}
+
+.coach-grid{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
+.coach-card{background:var(--panel);border:1px solid var(--line);color:var(--text);text-align:left;padding:10px;position:relative}
+.coach-card:hover:not(:disabled){border-color:var(--gold)}
+.coach-card:disabled{opacity:.38;cursor:not-allowed}
+.coach-card .nick{font-family:'Rajdhani';font-weight:700;font-size:19px}
+.coach-card .ovr{position:absolute;top:8px;right:10px;font-family:'Rajdhani';font-weight:700;font-size:20px;color:var(--gold)}
+.coach-card .mentality{color:var(--blue);font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.coach-effect{margin-top:6px;color:var(--muted);line-height:1.35}
+.coach-line{font-size:13px;color:var(--gold2);margin:4px 0}
+.coach-seal{color:var(--gold2);background:rgba(200,170,110,.10);border:1px solid var(--gold);padding:7px 10px;font-size:13px}
+.badge.coach{color:var(--gold2);border-color:var(--gold)}

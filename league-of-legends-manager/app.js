@@ -1,5 +1,5 @@
-// League of Legends Manager 0.2 — versão pública
-// Organizações do CBLOL, snake draft de pro players, draft de campeões com
+// League of Legends Manager 0.3 — versão pública
+// Organizações do CBLOL, draft de coach, snake draft de pro players, draft de campeões com
 // sinergias conhecidas, liga de 18 rodadas e playoffs com semifinal em MD3 e final em MD5.
 // A temporada salva sozinha no navegador.
 'use strict';
@@ -10,6 +10,18 @@ const $app = document.getElementById('app');
 
 const teamById = id => TEAMS.find(t=>t.id===id);
 const playerById = id => PLAYERS.find(p=>p.id===id);
+const coachById = id => COACHES.find(c=>c.id===id);
+const COACH_MENTALITY = {
+  criativo:{label:'Criativo de draft', wants:'sinergias e combos conhecidos',
+    effect:'Bônus extra de força quando a comp fecha sinergias conhecidas; a IA dele caça combo no draft.'},
+  disciplinado:{label:'Disciplinado, scaling', wants:'campeões de late game, peel e frontline',
+    effect:'Bônus quando a comp escala para o late; na partida segura o fim de jogo, com abates e gold mais tardios.'},
+  objetivos:{label:'Foco em objetivos', wants:'controle de grupo, tanque e teamfight',
+    effect:'Bônus com comp de controle; na partida rende mais dragões, Arautos, Barões e torres.'},
+  agressivo:{label:'Agressivo, early game', wants:'campeões fortes no começo e engage',
+    effect:'Bônus com comp de early e engage; na partida busca first blood e abates cedo.'}
+};
+const coachMentalityLabel = c => c ? COACH_MENTALITY[c.mentality].label : '';
 const champByName = n => CHAMPIONS.find(c=>c.name===n);
 const esc = s => String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const shuffle = a => { const x=[...a]; for(let i=x.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[x[i],x[j]]=[x[j],x[i]];} return x; };
@@ -28,8 +40,24 @@ function loadSave(){
     if(!raw) return null;
     const s = JSON.parse(raw);
     if(!s || s.version!==2 || !Array.isArray(s.teams) || s.teams.length!==10) return null;
+    migrateCoachSave(s);
     return s;
   }catch(e){ return null; }
+}
+function migrateCoachSave(s){
+  // Save de antes dos coaches: ninguém perde temporada nem histórico.
+  // Times sem coach recebem, na hora, coaches livres sorteados da pool de 20
+  // (sem repetir); o draft de coach de verdade volta na próxima temporada.
+  if(!s.coachDraft){
+    const order = (s.playerDraft && Array.isArray(s.playerDraft.order) && s.playerDraft.order.length===10)
+      ? [...s.playerDraft.order] : TEAMS.map(t=>t.id);
+    s.coachDraft = { order, pickIndex:10, log:[], migrated:true };
+  }
+  const taken = new Set(s.teams.map(t=>t.coachId).filter(id=>id && coachById(id)));
+  const free = shuffle(COACHES.filter(c=>!taken.has(c.id)).map(c=>c.id));
+  for(const t of s.teams){
+    if(!t.coachId || !coachById(t.coachId)) t.coachId = free.shift() || null;
+  }
 }
 function save(){
   if(!state) return;
@@ -72,7 +100,8 @@ function newSeason(userTeamId, season, history, draftOrder){
   const order = draftOrder && draftOrder.length===10 ? [...draftOrder] : shuffle(TEAMS.map(t=>t.id));
   return {
     version:2, season, userTeamId,
-    teams: TEAMS.map(t=>({id:t.id, players:[]})),
+    teams: TEAMS.map(t=>({id:t.id, players:[], coachId:null})),
+    coachDraft:{ order:[...order], pickIndex:0, log:[] },
     playerDraft:{ order, pickIndex:0, log:[] },
     schedule: buildSchedule(TEAMS.map(t=>t.id)),
     round:1, results:[], draft:null, pending:null, playoffs:null,
@@ -80,6 +109,12 @@ function newSeason(userTeamId, season, history, draftOrder){
   };
 }
 function teamState(id){ return state.teams.find(t=>t.id===id); }
+function teamCoach(id){ const t=teamState(id); return t && t.coachId ? coachById(t.coachId) : null; }
+function coachLine(id){
+  const c=teamCoach(id);
+  return c ? `<div class="coach-line">Coach: <strong>${esc(c.name)}</strong> · ${c.overall} · ${esc(coachMentalityLabel(c))}</div>`
+           : '<div class="coach-line muted">Coach: ainda não escolhido</div>';
+}
 function teamPlayers(id){ return teamState(id).players.map(playerById).filter(Boolean); }
 function teamOverall(id){ const ps=teamPlayers(id); return ps.length?avg(ps.map(p=>p.overall)):0; }
 function playerOfRole(teamId, role){ return teamPlayers(teamId).find(p=>p.role===role)||null; }
@@ -100,6 +135,7 @@ function userFixture(){
 }
 function phase(){
   if(!state) return 'pick';
+  if(state.coachDraft && state.coachDraft.pickIndex<10) return 'coachDraft';
   if(state.playerDraft && state.playerDraft.pickIndex<50) return 'playerDraft';
   if(state.pending) return 'match';
   if(state.draft) return 'champDraft';
@@ -107,13 +143,47 @@ function phase(){
   if(state.playoffs) return 'playoffs';
   return 'league';
 }
-function busy(){ return ['playerDraft','champDraft','match'].includes(phase()); }
+function busy(){ return ['coachDraft','playerDraft','champDraft','match'].includes(phase()); }
 
 /* ---------- força do draft ---------- */
 function synergyPairs(names){
   const set=new Set(names); const out=[];
   for(const s of SYNERGIES) if(set.has(s.a)&&set.has(s.b)) out.push(s);
   return out;
+}
+function coachFit(teamId, picks, syn){
+  // Quanto a composição combina com a mentalidade do coach.
+  // Bônus pequeno (máx. +0,9) e sempre mostrado na decomposição da força.
+  const coach = teamCoach(teamId);
+  if(!coach || !picks.length) return {coach, bonus:0, seal:false, detail:''};
+  const champs = picks.map(pk=>champByName(pk.champ)).filter(Boolean);
+  const countTag = t => champs.filter(c=>c.tags.includes(t)).length;
+  let points=0, detail='';
+  if(coach.mentality==='agressivo'){
+    const earlyN = champs.filter(c=>c.early>0).length;
+    points = earlyN + (countTag('engage')?1:0) + (countTag('assassino')?1:0);
+    detail = `${earlyN} campeão(ões) de early${countTag('engage')?' + engage':''}${countTag('assassino')?' + assassino':''}`;
+  }else if(coach.mentality==='disciplinado'){
+    const lateN = champs.filter(c=>c.late>0).length;
+    points = lateN + (countTag('peel')?1:0) + (countTag('tanque')?1:0) + (countTag('utilidade')?1:0);
+    detail = `${lateN} campeão(ões) de late${countTag('peel')?' + peel':''}${countTag('tanque')?' + frontline':''}${countTag('utilidade')?' + utilidade':''}`;
+  }else if(coach.mentality==='objetivos'){
+    const cc = countTag('controle de grupo');
+    points = (cc>=3?2:cc>=2?1:0) + (countTag('tanque')?1:0) + (countTag('teamfight')?1:0);
+    detail = `${cc} fonte(s) de controle${countTag('tanque')?' + tanque':''}${countTag('teamfight')?' + teamfight':''}`;
+  }else{ // criativo
+    const pairs = syn ? syn.length : synergyPairs(picks.map(p=>p.champ)).length;
+    points = Math.min(4, pairs);
+    detail = pairs ? `${pairs} sinergia(s) ativa(s)` : 'nenhuma sinergia ativa ainda';
+  }
+  const perPoint = (coach.mentality==='agressivo'||coach.mentality==='disciplinado') ? 0.18 : 0.15;
+  const bonus = Math.round(Math.min(0.9, points*perPoint)*100)/100;
+  const seal = coach.mentality==='criativo' ? points>=2 : bonus>=0.45;
+  return {coach, bonus, seal, detail};
+}
+function coachOverallBonus(teamId){
+  const coach = teamCoach(teamId);
+  return coach ? (coach.overall-85)*0.12 : 0;
 }
 function draftStrength(teamId, picks){
   // picks: [{champ, role}]
@@ -146,7 +216,9 @@ function draftStrength(teamId, picks){
     if(!has('peel')) warnings.push('Sem peel: teu carry fica vendido.');
     if(picks.length>=4 && !(hasAD&&hasAP)) warnings.push('Dano de um tipo só: o outro lado empilha resistência.');
   }
-  return { total: base+synBonus+poolBonus+comp+roleBonus, base, synBonus, poolBonus, comp, roleBonus, early, late, syn, warnings };
+  const fit = coachFit(teamId, picks, syn);
+  const coachBonus = coachOverallBonus(teamId) + fit.bonus;
+  return { total: base+synBonus+poolBonus+comp+roleBonus+coachBonus, base, synBonus, poolBonus, comp, roleBonus, early, late, syn, warnings, coachBonus, coachFit:fit };
 }
 function winProb(a,b){ return 1/(1+Math.exp(-(a-b)/3.2)); }
 
@@ -164,14 +236,22 @@ function aiPickChampion(teamId, enemyId, ownPicks, enemyPicks, unavailable){
     let score = Math.random()*2.2;
     const pl = playerOfRole(teamId, role);
     if(pl && pl.pool.includes(c.name)) score+=3.2;
+    const synWeight = (teamCoach(teamId) && teamCoach(teamId).mentality==='criativo') ? 1.0 : 0.9;
     for(const s of SYNERGIES){
-      if(s.a===c.name && ownNames.includes(s.b)) score+=s.bonus*0.9;
-      if(s.b===c.name && ownNames.includes(s.a)) score+=s.bonus*0.9;
+      if(s.a===c.name && ownNames.includes(s.b)) score+=s.bonus*synWeight;
+      if(s.b===c.name && ownNames.includes(s.a)) score+=s.bonus*synWeight;
       if(s.a===c.name && enemyNames.includes(s.b)) score+=s.bonus*0.45;
       if(s.b===c.name && enemyNames.includes(s.a)) score+=s.bonus*0.45;
     }
     if(c.tags.includes('engage')) score+=0.5;
     if(c.tags.includes('teamfight')) score+=0.4;
+    const coach = teamCoach(teamId);
+    if(coach){
+      if(coach.mentality==='agressivo'){ if(c.early>0)score+=0.8; if(c.tags.includes('engage'))score+=0.6; if(c.tags.includes('assassino'))score+=0.4; }
+      else if(coach.mentality==='disciplinado'){ if(c.late>0)score+=0.8; if(c.tags.includes('peel'))score+=0.7; if(c.tags.includes('tanque'))score+=0.4; }
+      else if(coach.mentality==='objetivos'){ if(c.tags.includes('controle de grupo'))score+=0.5; if(c.tags.includes('tanque'))score+=0.5; if(c.tags.includes('teamfight'))score+=0.5; }
+      else if(coach.mentality==='criativo'){ score += 0; } // sinergia já pesa mais abaixo
+    }
     if(!best || score>best.score) best={champ:c.name, role, score};
   }
   return best;
@@ -184,9 +264,10 @@ function aiBanChampion(teamId, enemyId, ownPicks, enemyPicks, unavailable){
     let score = Math.random()*1.6;
     for(const pl of enemyPlayers) if(pl.pool.includes(c.name)) score += 2.4 + (pl.overall-80)*0.25;
     const enemyNames = enemyPicks.map(p=>p.champ);
+    const banSynWeight = (teamCoach(teamId) && teamCoach(teamId).mentality==='criativo') ? 0.9 : 0.7;
     for(const s of SYNERGIES){
-      if(s.a===c.name && enemyNames.includes(s.b)) score+=s.bonus*0.7;
-      if(s.b===c.name && enemyNames.includes(s.a)) score+=s.bonus*0.7;
+      if(s.a===c.name && enemyNames.includes(s.b)) score+=s.bonus*banSynWeight;
+      if(s.b===c.name && enemyNames.includes(s.a)) score+=s.bonus*banSynWeight;
     }
     if(!best || score>best.score) best={champ:c.name, score};
   }
@@ -220,12 +301,19 @@ const ROLE_CS_RATE={TOP:8.4,JUNGLE:6.1,MID:9.0,ADC:9.6,SUP:1.6};
 const ROLE_GOLD_SHARE={TOP:0.205,JUNGLE:0.185,MID:0.215,ADC:0.235,SUP:0.16};
 const ROLE_DMG_RATE={TOP:520,JUNGLE:430,MID:680,ADC:760,SUP:300};
 function fmtGold(n){ return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,'.'); }
+function wSideOf(blueWins){ return blueWins?'blue':'red'; }
 function generateMatch(blueId, redId, bluePicks, redPicks){
   const sb = draftStrength(blueId, bluePicks), sr = draftStrength(redId, redPicks);
   const pBlue = winProb(sb.total, sr.total);
   const blueWins = Math.random() < pBlue;
   const winner = blueWins?blueId:redId, loser = blueWins?redId:blueId;
-  const duration = 24 + Math.floor(Math.random()*19);
+  const coachBlue = teamCoach(blueId), coachRed = teamCoach(redId);
+  const mentalityOf = side => { const c = side==='blue'?coachBlue:coachRed; return c ? c.mentality : null; };
+  let duration = 24 + Math.floor(Math.random()*19);
+  // scaling segura o late: vitória de time disciplinado tende a demorar mais;
+  // agressivo fecha (ou cai) mais cedo
+  if(mentalityOf(wSideOf(blueWins))==='disciplinado') duration += 2;
+  if(mentalityOf(wSideOf(blueWins))==='agressivo') duration = Math.max(22, duration-2);
   const wKills = 12 + Math.floor(Math.random()*13);
   const lKills = Math.max(3, wKills - 3 - Math.floor(Math.random()*9));
   const blueKills = blueWins?wKills:lKills, redKills = blueWins?lKills:wKills;
@@ -236,14 +324,23 @@ function generateMatch(blueId, redId, bluePicks, redPicks){
   };
   stats[wSide].dragons = 2+Math.floor(Math.random()*3);
   stats[lSide].dragons = Math.floor(Math.random()*3);
-  stats[wSide].barons = Math.random()<0.75?1:0;
-  stats[lSide].barons = Math.random()<0.25?1:0;
+  const baronChance = side => (side===wSide?0.75:0.25) + (mentalityOf(side)==='objetivos'?0.15:0);
+  stats[wSide].barons = Math.random()<baronChance(wSide)?1:0;
+  stats[lSide].barons = Math.random()<baronChance(lSide)?1:0;
   stats[wSide].towers = 6+Math.floor(Math.random()*6);
   stats[lSide].towers = 1+Math.floor(Math.random()*5);
+  // foco em objetivos rende dragão e torre extra com frequência
+  for(const side of ['blue','red']){
+    if(mentalityOf(side)==='objetivos'){
+      if(Math.random()<0.45) stats[side].dragons = Math.min(5, stats[side].dragons+1);
+      if(Math.random()<0.5) stats[side].towers += 1;
+    }
+  }
   stats[wSide].inhibitors = stats[wSide].towers>=9?2+Math.floor(Math.random()*2):1;
   stats[lSide].inhibitors = stats[lSide].towers>=6&&Math.random()<0.4?1:0;
   // Arautos: dois nascem na partida; quem leva é sorteado pela força
-  for(let i=0;i<2;i++){ stats[Math.random()<pBlue?'blue':'red'].heralds++; }
+  const heraldP = clamp(pBlue + (mentalityOf('blue')==='objetivos'?0.08:0) - (mentalityOf('red')==='objetivos'?0.08:0), 0.05, 0.95);
+  for(let i=0;i<2;i++){ stats[Math.random()<heraldP?'blue':'red'].heralds++; }
   const pickOf = (side,role)=> (side==='blue'?bluePicks:redPicks).find(p=>p.role===role);
   const nickOf = (teamId,role)=>{ const p=playerOfRole(teamId,role); return p?p.nick:''; };
   // linhas por jogador (KDA acumulado dos eventos; CS/gold/dano fechados no fim)
@@ -258,8 +355,10 @@ function generateMatch(blueId, redId, bluePicks, redPicks){
   // economia: gold inicial + farm/passivo por minuto (taxa por time) + eventos
   const econ={
     startGold:2500,
-    blueRate: Math.round(1265 + (sb.total-sr.total)*5 + (Math.random()*60-30) + (blueWins?14:-6)),
-    redRate: Math.round(1265 + (sr.total-sb.total)*5 + (Math.random()*60-30) + (blueWins?-6:14))
+    blueRate: Math.round(1265 + (sb.total-sr.total)*5 + (Math.random()*60-30) + (blueWins?14:-6)
+      + (mentalityOf('blue')==='agressivo'?5:0) + (mentalityOf('blue')==='disciplinado'?7:0)),
+    redRate: Math.round(1265 + (sr.total-sb.total)*5 + (Math.random()*60-30) + (blueWins?-6:14)
+      + (mentalityOf('red')==='agressivo'?5:0) + (mentalityOf('red')==='disciplinado'?7:0))
   };
   const events=[];
   const weightedRole=(weights)=>{
@@ -286,8 +385,9 @@ function generateMatch(blueId, redId, bluePicks, redPicks){
     events.push({min, side, kill:true, killerRole:role, victimRole, assistRoles, gold:killGold+assistGold,
       text:(firstBlood?'First blood! ':'')+(shutdown?'Shutdown! ':'')+`${nickOf(teamId,role)} (${pk?pk.champ:''}) ${verbs[Math.floor(Math.random()*verbs.length)]} pela ${teamById(teamId).name}.`});
   };
-  const fbSide = Math.random()<pBlue?'blue':'red';
-  killEvent(3+Math.floor(Math.random()*4), fbSide, true);
+  const fbP = clamp(pBlue + (mentalityOf('blue')==='agressivo'?0.07:0) - (mentalityOf('red')==='agressivo'?0.07:0), 0.05, 0.95);
+  const fbSide = Math.random()<fbP?'blue':'red';
+  killEvent(mentalityOf(fbSide)==='agressivo' ? 2+Math.floor(Math.random()*3) : 3+Math.floor(Math.random()*4), fbSide, true);
   const OBJ_GOLD={dragao:125, arauto:200, torre:450, inibidor:250, barao:1500, teamfight:0, ace:0};
   const obj=(min,side,kind)=>{
     const teamId=side==='blue'?blueId:redId;
@@ -313,7 +413,12 @@ function generateMatch(blueId, redId, bluePicks, redPicks){
   if(Math.random()<0.5) obj(duration-4, wSide,'ace');
   const killSides=[...Array(blueKills).fill('blue'),...Array(redKills).fill('red')];
   killSides.splice(killSides.indexOf(fbSide),1);
-  for(const side of shuffle(killSides)) killEvent(5+Math.floor(Math.random()*(duration-8)), side, false);
+  const killMinute = side => {
+    // agressivo concentra abates cedo; scaling, tarde
+    const exp = mentalityOf(side)==='agressivo' ? 1.35 : mentalityOf(side)==='disciplinado' ? 0.8 : 1;
+    return 5+Math.floor(Math.pow(Math.random(),exp)*(duration-8));
+  };
+  for(const side of shuffle(killSides)) killEvent(killMinute(side), side, false);
   events.sort((a,b)=>a.min-b.min);
   // snapshots de gold/placar/objetivos evento a evento: farm acumula com o tempo,
   // abates e objetivos entram no minuto em que acontecem
@@ -371,7 +476,9 @@ function generateMatch(blueId, redId, bluePicks, redPicks){
     blue:blueId, red:redId, bluePicks, redPicks, winner, loser,
     blueKills, redKills, duration, stats, events, pBlue, econ, playerStats,
     mvp:{nick:mvpLine.nick, champ:mvpLine.champ, teamId:winner, kills:mvpLine.kills, deaths:mvpLine.deaths, assists:mvpLine.assists, cs:mvpLine.cs, gold:mvpLine.gold, damage:mvpLine.damage, kp:mvpLine.kp},
-    shown:0, finished:false
+    shown:0, finished:false,
+    coaches:{ blue:coachBlue?{id:coachBlue.id,name:coachBlue.name,overall:coachBlue.overall,mentality:coachBlue.mentality}:null,
+              red:coachRed?{id:coachRed.id,name:coachRed.name,overall:coachRed.overall,mentality:coachRed.mentality}:null }
   };
 }
 function simulateAiMatch(blueId, redId){
@@ -385,6 +492,24 @@ function startSeason(userTeamId){
   state = newSeason(userTeamId, 1, [], null);
   ui.atMenu=false; ui.tab='inicio';
   save(); render(); scheduleAi();
+}
+function draftedCoachIds(){ return new Set(state.teams.map(t=>t.coachId).filter(Boolean)); }
+function aiCoachPick(teamId){
+  const taken = draftedCoachIds();
+  let best=null;
+  for(const c of COACHES){
+    if(taken.has(c.id)) continue;
+    // IA prefere overall alto, com variação suficiente para roubar (e às vezes deixar passar)
+    const score = c.overall + Math.random()*5;
+    if(!best || score>best.score) best={coach:c, score};
+  }
+  return best ? best.coach : null;
+}
+function applyCoachPick(teamId, coachId){
+  teamState(teamId).coachId = coachId;
+  state.coachDraft.log.push({pick:state.coachDraft.pickIndex+1, teamId, coachId});
+  state.coachDraft.pickIndex++;
+  save();
 }
 function snakeTeamAt(order, pickIndex){
   const round = Math.floor(pickIndex/10);
@@ -419,7 +544,15 @@ function scheduleAi(){
   clearTimeout(aiTimer);
   if(!state || ui.atMenu) return;
   const ph = phase();
-  if(ph==='playerDraft'){
+  if(ph==='coachDraft'){
+    const teamId = state.coachDraft.order[state.coachDraft.pickIndex];
+    if(teamId===state.userTeamId) return;
+    aiTimer=setTimeout(()=>{
+      const c = aiCoachPick(teamId);
+      if(c) applyCoachPick(teamId, c.id);
+      render(); scheduleAi();
+    }, ui.speed2x?375:750);
+  }else if(ph==='playerDraft'){
     const teamId = snakeTeamAt(state.playerDraft.order, state.playerDraft.pickIndex);
     if(teamId===state.userTeamId) return;
     aiTimer=setTimeout(()=>{
@@ -536,7 +669,9 @@ function advancePlayoffs(){
     if(final.winner){
       state.championId=final.winner;
       const placement = placementOfUser();
-      state.history.push({season:state.season, championId:final.winner, userTeamId:state.userTeamId, placement});
+      const champCoach = teamCoach(final.winner);
+      state.history.push({season:state.season, championId:final.winner, userTeamId:state.userTeamId, placement,
+        championCoach: champCoach ? {id:champCoach.id, name:champCoach.name, overall:champCoach.overall, mentality:champCoach.mentality} : null});
     }
   }
 }
@@ -587,7 +722,7 @@ function champIcon(name, cls, banned){
 function poolIcons(pool){ return `<span class="pool">${pool.map(c=>champIcon(c,'sm')).join('')}<span class="small muted">${pool.map(esc).join(' · ')}</span></span>`; }
 function footer(){
   return `<div class="footer"><div class="sig">Criado por WilliamWieserCoder</div>
-  <div>League of Legends Manager 0.2 · CBLOL · campeões do patch 16.24.1 · projeto de fã, sem afiliação com a Riot Games</div></div>`;
+  <div>League of Legends Manager 0.3 · CBLOL · campeões do patch 16.24.1 · projeto de fã, sem afiliação com a Riot Games</div></div>`;
 }
 function header(){
   return `<div class="topbar"><h1>League of Legends Manager</h1>
@@ -605,15 +740,15 @@ function menuBar(){
 function continueCard(){
   if(!busy()) return '';
   const ph=phase();
-  const label = ph==='playerDraft' ? 'Continuar o draft de players' : ph==='champDraft' ? 'Continuar o draft de campeões' : 'Continuar a partida';
-  const what = ph==='playerDraft' ? 'Draft de players em andamento' : ph==='champDraft' ? 'Draft de campeões em andamento' : 'Partida em andamento';
+  const label = ph==='coachDraft' ? 'Continuar o draft de coach' : ph==='playerDraft' ? 'Continuar o draft de players' : ph==='champDraft' ? 'Continuar o draft de campeões' : 'Continuar a partida';
+  const what = ph==='coachDraft' ? 'Draft de coach em andamento' : ph==='playerDraft' ? 'Draft de players em andamento' : ph==='champDraft' ? 'Draft de campeões em andamento' : 'Partida em andamento';
   return `<section class="panel turn-glow"><h2>${what}</h2><p class="muted">Nada se perdeu: volta exatamente de onde parou.</p>
   <button class="btn" data-action="continue">${label}</button></section>`;
 }
 function careerPanel(){
   if(!state) return '';
   return `<section class="panel"><h2>Carreira</h2>
-  <p class="muted">Tu está comandando o <strong>${esc(teamById(state.userTeamId).name)}</strong> na temporada ${state.season}. Para começar do zero com outra organização, encerra esta carreira e volta para a escolha do time.</p>
+  <p class="muted">Tu está comandando o <strong>${esc(teamById(state.userTeamId).name)}</strong> na temporada ${state.season}.${teamCoach(state.userTeamId)?` Teu coach é <strong>${esc(teamCoach(state.userTeamId).name)}</strong> (${teamCoach(state.userTeamId).overall} · ${esc(coachMentalityLabel(teamCoach(state.userTeamId)))}).`:''} Para começar do zero com outra organização, encerra esta carreira e volta para a escolha do time.</p>
   <button class="btn danger" data-action="end-career">Encerrar carreira e escolher outro time</button>
   </section>`;
 }
@@ -636,13 +771,38 @@ function pickTeamScreen(){
   const sel=ui.selectedOrg;
   return `${header()}
   <section class="panel"><h2>Escolha uma organização</h2>
-  <p class="muted">Tu comanda a organização no snake draft de players e monta o elenco da temporada. Liga de 10 times, turno e returno, os 4 primeiros ao playoff.</p>
+  <p class="muted">Primeiro tu escolhe o <strong>coach</strong> no draft de coaches, depois monta o elenco no snake draft de players. Liga de 10 times, turno e returno, os 4 primeiros ao playoff.</p>
   <div class="grid org-grid">
   ${TEAMS.map(t=>`<button class="org-card ${sel===t.id?'sel':''}" data-action="select-org" data-id="${t.id}" style="border-top:3px solid ${t.color}">
     <img src="${TEAM_LOGOS[t.id]}" alt="Logo ${esc(t.name)}"><div class="nm">${esc(t.name)}</div><div class="tg">${t.tag}</div></button>`).join('')}
   </div>
-  <div class="sticky-cta"><button class="btn" data-action="start-season" ${sel?'':'disabled'}>${sel?`Comandar o ${esc(teamById(sel).name)} e ir pro draft de players`:'Escolha uma organização'}</button></div>
+  <div class="sticky-cta"><button class="btn" data-action="start-season" ${sel?'':'disabled'}>${sel?`Comandar o ${esc(teamById(sel).name)} e ir pro draft de coach`:'Escolha uma organização'}</button></div>
   </section>${footer()}`;
+}
+function coachDraftScreen(){
+  const cd=state.coachDraft;
+  const teamId=cd.order[cd.pickIndex];
+  const myTurn=teamId===state.userTeamId;
+  const taken=draftedCoachIds();
+  const available=COACHES.filter(c=>!taken.has(c.id)).sort((a,b)=>b.overall-a.overall);
+  return `${header()}${tabs()}
+  <section class="panel ${myTurn?'turn-glow':''}"><h2>Draft de coach — pick ${cd.pickIndex+1} de 10</h2>
+  <p>${myTurn?'<strong>Tua vez!</strong> Escolhe o coach que vai comandar teu time a temporada inteira.':`${teamTag(teamId)} está escolhendo o coach…`}</p>
+  <p class="small muted">O coach é a <strong>primeira escolha</strong> da temporada: uma rodada só, na ordem inicial, sem inverter. Depois vem o snake draft de players. A IA dos outros 9 times compete pelos mesmos nomes — pode roubar o coach que tu quer.</p>
+  <p class="small muted">O overall do coach entra na força do time (componente “Coach” na decomposição do draft de campeões) e a mentalidade dele pesa no draft e na partida, como explicado em cada card.</p>
+  <div class="order-strip">${cd.order.map((id,i)=>`<span class="slot ${i===cd.pickIndex?'now':''}"><img src="${TEAM_LOGOS[id]}" alt="">${teamById(id).tag}${i<cd.pickIndex?' ✓':''}</span>`).join('')}</div>
+  <div class="filters"><button class="btn ghost sm" data-action="speed">${ui.speed2x?'Velocidade normal':'Velocidade 2x'}</button></div>
+  <div class="grid coach-grid">
+  ${available.map(c=>`<button class="coach-card" data-action="pick-coach" data-id="${c.id}" ${myTurn?'':'disabled'}>
+    <span class="mentality">${esc(coachMentalityLabel(c))}</span>
+    <div class="nick">${esc(c.name)}</div><span class="ovr">${c.overall}</span>
+    <div class="small muted">${esc(c.note)}</div>
+    <div class="small coach-effect">${esc(COACH_MENTALITY[c.mentality].effect)}</div>
+  </button>`).join('')}
+  </div></section>
+  <section class="panel"><h2>Coaches já escolhidos</h2><div class="grid roster-board">
+  ${TEAMS.map(t=>`<div class="roster-card ${t.id===state.userTeamId?'me':''}">${teamTag(t.id)}${coachLine(t.id)}</div>`).join('')}
+  </div></section>${footer()}${menuBar()}`;
 }
 function playerDraftScreen(){
   const pd=state.playerDraft;
@@ -660,7 +820,7 @@ function playerDraftScreen(){
   return `${header()}${tabs()}
   <section class="panel ${myTurn?'turn-glow':''}"><h2>Draft de players — pick ${pd.pickIndex+1} de 50</h2>
   <p>${myTurn?'<strong>Tua vez!</strong> Escolhe um player para o teu elenco.':`${teamTag(teamId)} está escolhendo…`}</p>
-  <p class="small muted">Rodada ${round} do snake draft (a ordem inverte a cada rodada). Cada time monta 5 players, um por rota.</p>
+  <p class="small muted">Rodada ${round} do snake draft (a ordem inverte a cada rodada). Cada time monta 5 players, um por rota.${teamCoach(state.userTeamId)?` Teu coach: <strong>${esc(teamCoach(state.userTeamId).name)}</strong> (${teamCoach(state.userTeamId).overall} · ${esc(coachMentalityLabel(teamCoach(state.userTeamId)))}).`:''}</p>
   <div class="order-strip">${next.map((id,i)=>`<span class="slot ${i===0?'now':''}"><img src="${TEAM_LOGOS[id]}" alt="">${teamById(id).tag}</span>`).join('')}</div>
   <div class="filters">
     <input id="pd-search" type="search" placeholder="Buscar player…" value="${esc(ui.pdSearch)}">
@@ -680,7 +840,7 @@ function playerDraftScreen(){
   <section class="panel"><h2>Elencos</h2><div class="grid roster-board">
   ${TEAMS.map(t=>{
     const ps=teamPlayers(t.id);
-    return `<div class="roster-card ${t.id===state.userTeamId?'me':''}">${teamTag(t.id)}<ul>
+    return `<div class="roster-card ${t.id===state.userTeamId?'me':''}">${teamTag(t.id)}${coachLine(t.id)}<ul>
     ${ROLES.map(r=>{const p=ps.find(x=>x.role===r);return `<li><span class="muted">${ROLE_LABEL[r]}</span><span>${p?`${esc(p.nick)} · ${p.overall}`:'—'}</span></li>`;}).join('')}
     </ul></div>`;
   }).join('')}
@@ -693,10 +853,13 @@ function homeScreen(){
   const np=nextUserPlayoffSeries();
   return `${header()}${tabs()}${continueCard()}
   ${state.championId?`<section class="panel result-banner"><div class="big ${state.championId===state.userTeamId?'win':''}">${teamTag(state.championId,true)}</div>
-    <h2>Campeão da temporada ${state.season}</h2><p class="muted">Tua colocação: ${esc(placementOfUser())}</p>
+    <h2>Campeão da temporada ${state.season}</h2>
+    ${teamCoach(state.championId)?`<p class="muted">Coach campeão: <strong>${esc(teamCoach(state.championId).name)}</strong> (${teamCoach(state.championId).overall} · ${esc(coachMentalityLabel(teamCoach(state.championId)))})</p>`:''}
+    <p class="muted">Tua colocação: ${esc(placementOfUser())}</p>
     <button class="btn" data-action="new-season">Começar nova temporada</button>
-    <p class="small muted">Novo snake draft de players — o último colocado escolhe primeiro.</p></section>`:''}
-  <section class="panel"><h2>Teu elenco — ${esc(teamById(state.userTeamId).name)}</h2>
+    <p class="small muted">Novo draft de coach e novo snake draft de players — o último colocado escolhe primeiro.</p></section>`:''}
+  <section class="panel"><h2>Teu elenco — ${esc(teamById(state.userTeamId).name)}</h2>${coachLine(state.userTeamId)}
+  ${teamCoach(state.userTeamId)?`<p class="small muted">${esc(COACH_MENTALITY[teamCoach(state.userTeamId).mentality].effect)}</p>`:''}
   ${teamPlayers(state.userTeamId).length?`<table><thead><tr><th>Rota</th><th>Player</th><th class="num">Overall</th><th>Pool</th></tr></thead><tbody>
   ${ROLES.map(r=>{const p=playerOfRole(state.userTeamId,r);return `<tr><td>${ROLE_LABEL[r]}</td><td><strong>${p?esc(p.nick):'—'}</strong></td><td class="num">${p?p.overall:'—'}</td><td>${p?poolIcons(p.pool):''}</td></tr>`;}).join('')}
   </tbody></table><p class="small muted">Overall do time: <strong>${teamOverall(state.userTeamId).toFixed(1)}</strong> (média dos 5 players). Campeão não tem overall: vale sinergia, pool e matchup.</p>`
@@ -704,7 +867,7 @@ function homeScreen(){
   </section>
   ${fx&&!busy()?`<section class="panel"><h2>Próxima partida — rodada ${state.round} de 18</h2>
     <div class="scoreboard"><div>${teamTag(fx.blue,true)}</div><div class="raj" style="font-size:24px;color:var(--gold)">VS</div><div>${teamTag(fx.red,true)}</div></div>
-    <h3>Pool do adversário — ${esc(teamById(oppId).name)}</h3>
+    <h3>Pool do adversário — ${esc(teamById(oppId).name)}</h3>${coachLine(oppId)}
     ${ROLES.map(r=>{const p=playerOfRole(oppId,r);return p?`<div class="fixture"><span><strong>${esc(p.nick)}</strong> <span class="muted">${ROLE_LABEL[r]} · ${p.overall}</span></span>${poolIcons(p.pool)}</div>`:'';}).join('')}
     <p style="text-align:center;margin-top:14px"><button class="btn" data-action="start-draft">Ir pro draft de campeões</button></p></section>`:''}
   ${state.playoffs&&!state.championId?playoffPanel():''}
@@ -712,7 +875,7 @@ function homeScreen(){
   ${lastResults.length?`<section class="panel"><h2>Resultados da rodada ${state.lastRound}</h2>
     ${lastResults.map(r=>fixtureRow({round:r.round,blue:r.blue,red:r.red},r)).join('')}</section>`:''}
   ${state.history.length?`<section class="panel"><h2>Histórico</h2>
-    ${[...state.history].reverse().map(h=>`<div class="fixture"><span>Temporada ${h.season}</span><span>${teamTag(h.championId)}</span><span class="muted">Tua colocação: ${esc(h.placement)}</span></div>`).join('')}
+    ${[...state.history].reverse().map(h=>`<div class="fixture"><span>Temporada ${h.season}</span><span>${teamTag(h.championId)}</span>${h.championCoach?`<span class="muted">Coach campeão: ${esc(h.championCoach.name)} (${h.championCoach.overall} · ${esc(COACH_MENTALITY[h.championCoach.mentality]?COACH_MENTALITY[h.championCoach.mentality].label:'')})</span>`:''}<span class="muted">Tua colocação: ${esc(h.placement)}</span></div>`).join('')}
     </section>`:''}
   ${careerPanel()}
   ${footer()}`;
@@ -751,7 +914,7 @@ function rosterScreen(){
   <section class="panel"><h2>Elencos da liga</h2><div class="grid roster-board">
   ${TEAMS.map(t=>{
     const ps=teamPlayers(t.id);
-    return `<div class="roster-card ${t.id===state.userTeamId?'me':''}">${teamTag(t.id)}
+    return `<div class="roster-card ${t.id===state.userTeamId?'me':''}">${teamTag(t.id)}${coachLine(t.id)}
     <div class="small muted">Overall médio: ${ps.length?teamOverall(t.id).toFixed(1):'—'}</div><ul>
     ${ROLES.map(r=>{const p=ps.find(x=>x.role===r);return `<li><span class="muted">${ROLE_LABEL[r]}</span><span>${p?`${esc(p.nick)} · ${p.overall}`:'—'}</span></li>`;}).join('')}
     </ul>${ps.map(p=>`<div class="small" style="margin-top:5px"><strong>${esc(p.nick)}</strong> ${poolIcons(p.pool)}</div>`).join('')}
@@ -775,7 +938,17 @@ function synergiesScreen(){
 }
 function patchScreen(){
   return `${header()}${tabs()}${continueCard()}
-  <section class="panel"><h2>Patch Notes — 0.2</h2>
+  <section class="panel"><h2>Patch Notes — 0.3</h2>
+  <h3>Coaches</h3>
+  <ul>
+    <li><strong>O coach é a primeira escolha do draft</strong> (decisão desta versão — se quiser mudar a ordem, é só pedir): antes das 5 rodadas do snake draft de players, uma rodada de coach na ordem inicial, sem inverter. Cada um dos 10 times escolhe 1 coach, e a IA compete e pode roubar o nome que tu queria. Temporada nova tem draft de coach de novo, junto do draft de players.</li>
+    <li>Pool de <strong>20 coaches reais do cenário brasileiro/CBLOL</strong>, cada um com overall e mentalidade: Stardust (92), Peter Dun (91), Xero (90), Abaxial (90), Maestro (88), Raise (87), Turtle (87), Sarkis (86), Von (86), Aoshi (85), Sephis (85), Enatron (85), tockers (84), Coelho (84), Thinkcard (84), Smiley (83), Shini (82), furyz (82), Samyy (81) e Kalec (80).</li>
+    <li>Quatro mentalidades: <strong>Criativo de draft</strong> (bônus com sinergias), <strong>Disciplinado, scaling</strong> (bônus com late/peel, segura o fim de jogo), <strong>Foco em objetivos</strong> (bônus com controle, rende dragões/Arautos/Barões/torres) e <strong>Agressivo, early game</strong> (bônus com early/engage, busca first blood e abates cedo).</li>
+    <li>Efeito transparente: o overall do coach entra na força do time como componente “Coach” na decomposição do draft de campeões, e quando a comp combina com o estilo dele aparece o <strong>selo do coach</strong> com o bônus exato. A IA também usa o coach dela nos drafts e nas partidas simuladas.</li>
+    <li>O coach aparece no draft de players, no draft de campeões, na aba Elenco, na partida, no painel Carreira e no histórico (coach campeão de cada temporada).</li>
+    <li>Save antigo sem coach não quebra: os times recebem coaches livres da pool na hora, sem apagar temporada nem histórico; o draft de coach de verdade volta na próxima temporada.</li>
+  </ul>
+  <h2 style="margin-top:22px">Patch Notes — 0.2</h2>
   <h3>Organizações e players</h3>
   <ul>
     <li>10 organizações do CBLOL com as logos oficiais: LOUD, paiN Gaming, FURIA, RED Canids, Vivo Keyd Stars, Fluxo W7M, LØS, KaBuM! Esports, INTZ e Liberty.</li>
@@ -806,6 +979,14 @@ function patchScreen(){
   <p class="muted">Encerra a carreira atual, apaga a temporada e o histórico salvos neste navegador e volta para a escolha da organização, para começar do zero com outro time. Pede confirmação antes de apagar.</p>
   <button class="btn danger" data-action="end-career">Encerrar carreira e escolher outro time</button>
   </section>${footer()}`;
+}
+function coachLikesChamp(c){
+  const coach=teamCoach(state.userTeamId);
+  if(!coach) return false;
+  if(coach.mentality==='agressivo') return c.early>0 || c.tags.includes('engage');
+  if(coach.mentality==='disciplinado') return c.late>0 || c.tags.includes('peel');
+  if(coach.mentality==='objetivos') return c.tags.includes('controle de grupo') && (c.tags.includes('tanque')||c.tags.includes('teamfight'));
+  return false; // criativo: o selo é a sinergia, já marcada com ⚡
 }
 function champDraftScreen(){
   const d=state.draft;
@@ -856,7 +1037,7 @@ function champDraftScreen(){
     const teamId=s==='blue'?d.blue:d.red;
     const picks=d.picks[s], bans=d.bans[s];
     const totalBans=s==='blue'?5:5;
-    return `<div class="side-col ${s}"><div>${teamTag(teamId)} <span class="small muted">lado ${s==='blue'?'azul':'vermelho'}</span></div>
+    return `<div class="side-col ${s}"><div>${teamTag(teamId)} <span class="small muted">lado ${s==='blue'?'azul':'vermelho'}</span></div>${coachLine(teamId)}
     <div class="bans-row">${Array.from({length:totalBans},(_,i)=>bans[i]
       ?`<span class="ban-slot" title="Banido: ${esc(bans[i])}"><img class="champ-ic banned" src="${CHAMP_ART[bans[i]]}" alt="${esc(bans[i])}"><span class="x">✕</span></span>`
       :'<span class="ban-slot">ban</span>').join('')}</div>
@@ -889,8 +1070,16 @@ function champDraftScreen(){
     <div><strong>Pool</strong><br>+${sb.poolBonus.toFixed(1)} × +${sr.poolBonus.toFixed(1)}</div>
     <div><strong>Comp</strong><br>+${sb.comp.toFixed(1)} × +${sr.comp.toFixed(1)}</div>
     <div><strong>Rotas</strong><br>${sb.roleBonus>=0?'+':''}${sb.roleBonus.toFixed(1)} × ${sr.roleBonus>=0?'+':''}${sr.roleBonus.toFixed(1)}</div>
+    <div><strong>Coach</strong><br>${sb.coachBonus>=0?'+':''}${sb.coachBonus.toFixed(1)} × ${sr.coachBonus>=0?'+':''}${sr.coachBonus.toFixed(1)}</div>
     <div><strong>Early / Late</strong><br>${sb.early}/${sb.late} × ${sr.early}/${sr.late}</div>
   </div>
+  ${[sb,sr].map((st,i)=>{
+      const f=st.coachFit; if(!f||!f.coach) return '';
+      const teamName=teamById(i===0?d.blue:d.red).name;
+      return f.seal
+        ? `<p class="coach-seal">🧠 Selo do coach: a comp da ${esc(teamName)} combina com ${esc(f.coach.name)} (${esc(coachMentalityLabel(f.coach))}) — ${esc(f.detail)} · bônus +${f.bonus.toFixed(2)} de força.</p>`
+        : `<p class="small muted">Coach da ${esc(teamName)}: ${esc(f.coach.name)} (${esc(coachMentalityLabel(f.coach))}) quer ${esc(COACH_MENTALITY[f.coach.mentality].wants)} — por enquanto: ${esc(f.detail||'comp ainda vazia')} (bônus +${f.bonus.toFixed(2)}).</p>`;
+    }).join('')}
   ${myStrength.warnings.map(w=>`<p class="warn">⚠ ${esc(w)}</p>`).join('')}
   ${myStrength.syn.length?`<p class="small">Sinergias ativas: ${myStrength.syn.map(s=>`<span class="badge syn">⚡ ${esc(s.a)} + ${esc(s.b)}</span>`).join(' ')}</p>`:''}
   </div>
@@ -909,7 +1098,7 @@ function champDraftScreen(){
     const enemyPool=ROLES.some(r=>{const pl=playerOfRole(enemyId,r);return pl&&pl.pool.includes(c.name);});
     return `<button class="champ-card ${ui.cdSelected===c.name?'sel':''}" data-action="cd-select" data-name="${esc(c.name)}" ${myTurn?'':'disabled'}>
       ${champIcon(c.name,'lg')}<div class="nm">${esc(c.name)}</div>
-      <div>${synBonus?`<span class="badge syn">⚡ +${synBonus}</span>`:''}${breaks?'<span class="badge break">quebra combo</span>':''}${myPool?'<span class="badge pool">★ seu pool</span>':''}${enemyPool&&!myPool?'<span class="badge">pool deles</span>':''}</div>
+      <div>${synBonus?`<span class="badge syn">⚡ +${synBonus}</span>`:''}${breaks?'<span class="badge break">quebra combo</span>':''}${myPool?'<span class="badge pool">★ seu pool</span>':''}${enemyPool&&!myPool?'<span class="badge">pool deles</span>':''}${coachLikesChamp(c)?'<span class="badge coach">🧠 estilo do coach</span>':''}</div>
       <div class="small muted">${c.roles.map(r=>ROLE_LABEL[r]).join(' · ')}</div>
     </button>`;
   }).join('')||'<p class="muted">Nenhum campeão nesse filtro.</p>'}
@@ -1060,7 +1249,7 @@ function matchScreen(){
     const teamId=side==='blue'?m.blue:m.red;
     const picks=side==='blue'?m.bluePicks:m.redPicks;
     const syn=synergyPairs(picks.map(p=>p.champ));
-    return `<div class="side-col ${side}"><div>${teamTag(teamId)}</div>
+    return `<div class="side-col ${side}"><div>${teamTag(teamId)}</div>${coachLine(teamId)}
     ${ROLES.map(r=>{const pk=picks.find(p=>p.role===r);const pl=playerOfRole(teamId,r);
       return `<div class="pick-row"><span class="rl">${ROLE_LABEL[r]}</span>${pk?`${champIcon(pk.champ)}<span><strong>${esc(pk.champ)}</strong><br><span class="small muted">${pl?esc(pl.nick):''}</span></span>`:''}</div>`;}).join('')}
     ${syn.length?`<p class="small">${syn.map(s=>`<span class="badge syn">⚡ ${esc(s.a)} + ${esc(s.b)}</span>`).join(' ')}</p>`:''}
@@ -1086,6 +1275,7 @@ function matchScreen(){
     <p>${teamTag(m.blue)} <strong>${m.blueKills} × ${m.redKills}</strong> ${teamTag(m.red)}</p>
     <p class="gold-diff">${diffLabel}</p>
     <p class="muted">Gold ${fmtGold(snap.gold.blue)} × ${fmtGold(snap.gold.red)} · Dragões ${snap.totals.blue.dragons} × ${snap.totals.red.dragons} · Arautos ${snap.totals.blue.heralds} × ${snap.totals.red.heralds} · Barões ${snap.totals.blue.barons} × ${snap.totals.red.barons} · Torres ${snap.totals.blue.towers} × ${snap.totals.red.towers} · Inibidores ${snap.totals.blue.inhibitors} × ${snap.totals.red.inhibitors} · ${m.duration} minutos</p>
+    ${teamCoach(m.winner)?`<p class="muted">Coach vencedor: <strong>${esc(teamCoach(m.winner).name)}</strong> (${teamCoach(m.winner).overall} · ${esc(coachMentalityLabel(teamCoach(m.winner)))})</p>`:''}
     <p>MVP: <strong>${esc(m.mvp.nick)}</strong> (${esc(m.mvp.champ)}) — ${esc(teamById(m.mvp.teamId).name)}${m.mvp.kills!=null?` · ${m.mvp.kills}/${m.mvp.deaths}/${m.mvp.assists} · ${m.mvp.cs} de CS · ${fmtGold(m.mvp.gold)} de gold · ${fmtGold(m.mvp.damage)} de dano · ${m.mvp.kp}% de participação`:''}</p>
     <button class="btn" data-action="apply-result">Continuar</button></div>`:''}
   </section>${footer()}${menuBar()}`;
@@ -1104,7 +1294,7 @@ function render(){
   }
   const ph=phase();
   if(busy() && !ui.atMenu){
-    html = ph==='playerDraft' ? playerDraftScreen() : ph==='champDraft' ? champDraftScreen() : matchScreen();
+    html = ph==='coachDraft' ? coachDraftScreen() : ph==='playerDraft' ? playerDraftScreen() : ph==='champDraft' ? champDraftScreen() : matchScreen();
   }else{
     html = ui.tab==='liga' ? leagueScreen() :
            ui.tab==='elenco' ? rosterScreen() :
@@ -1125,7 +1315,8 @@ function synergiesScreenBody(){
   </section>${footer()}`;
 }
 function patchScreenBody(){
-  return `<section class="panel"><h2>Patch Notes — 0.2</h2>
+  return `<section class="panel"><h2>Patch Notes — 0.3</h2>
+  <p>Novidade: <strong>coaches</strong>. O coach é a primeira escolha do draft — uma rodada antes do snake draft de players, na ordem inicial, sem inverter (decisão desta versão; dá para mudar se quiser). Pool de 20 coaches reais do cenário brasileiro/CBLOL com overall e mentalidade (criativo de draft, disciplinado/scaling, foco em objetivos ou agressivo/early game), efeito visível na força do time, selo quando a comp combina com o estilo do coach e impacto nas estatísticas da partida.</p>
   <p>10 organizações do CBLOL com logos oficiais, pool de 100 pro players com overall, snake draft de players, 173 campeões do patch 16.24.1 sem overall, ${SYNERGIES.length} sinergias conhecidas, liga de 18 rodadas e playoffs com semifinal MD3 e final MD5, draft novo a cada jogo. A temporada salva sozinha no navegador.</p>
   </section>${footer()}`;
 }
@@ -1152,6 +1343,13 @@ document.addEventListener('click', e=>{
   else if(a==='menu'){ ui.atMenu=true; ui.tab='inicio'; stopTimers(); render(); }
   else if(a==='continue'){ ui.atMenu=false; render(); scheduleAi(); }
   else if(a==='pd-role'){ ui.pdRole=btn.dataset.role; render(); }
+  else if(a==='pick-coach'){
+    const teamId=state.coachDraft.order[state.coachDraft.pickIndex];
+    if(teamId!==state.userTeamId) return;
+    if(draftedCoachIds().has(btn.dataset.id)) return;
+    applyCoachPick(teamId, btn.dataset.id);
+    render(); scheduleAi();
+  }
   else if(a==='pick-player'){
     const teamId=snakeTeamAt(state.playerDraft.order,state.playerDraft.pickIndex);
     if(teamId!==state.userTeamId) return;
