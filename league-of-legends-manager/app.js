@@ -1,4 +1,4 @@
-// League of Legends Manager 0.5 — versão pública
+// League of Legends Manager 0.6 — versão pública
 // Organizações do CBLOL, draft de coach, snake draft de pro players, draft de campeões com
 // sinergias conhecidas, overall vivo (forma), liga de 18 rodadas e playoffs com semifinal em MD3 e final em MD5.
 // A temporada salva sozinha no navegador.
@@ -887,7 +887,7 @@ function champIcon(name, cls, banned){
 function poolIcons(pool){ return `<span class="pool">${pool.map(c=>champIcon(c,'sm')).join('')}<span class="small muted">${pool.map(esc).join(' · ')}</span></span>`; }
 function footer(){
   return `<div class="footer"><div class="sig">Criado por WilliamWieserCoder</div>
-  <div>League of Legends Manager 0.5 · CBLOL · campeões do patch 16.24.1 · projeto de fã, sem afiliação com a Riot Games</div></div>`;
+  <div>League of Legends Manager 0.6 · CBLOL · campeões do patch 16.24.1 · projeto de fã, sem afiliação com a Riot Games</div></div>`;
 }
 function header(){
   return `<div class="topbar"><h1>League of Legends Manager</h1>
@@ -1105,7 +1105,14 @@ function synergiesScreen(){
 }
 function patchScreen(){
   return `${header()}${tabs()}${continueCard()}
-  <section class="panel"><h2>Patch Notes — 0.5</h2>
+  <section class="panel"><h2>Patch Notes — 0.6</h2>
+  <h3>Refino de fidelidade dos pools</h3>
+  <ul>
+    <li><strong>O pool de cada player agora é o que ele realmente joga.</strong> Os 3 campeões de cada um dos 115 pro players foram conferidos nas estatísticas oficiais da Leaguepedia (jogos de CBLOL/LTA South, academy e internacionais, na rota dele): o pool virou os <strong>3 campeões mais jogados da carreira</strong> de cada player, com desempate por vitórias. Foram <strong>114 pools corrigidos</strong> — saiu o campeão genérico da rota, entrou o assinatura de verdade.</li>
+    <li>Exemplos: <strong>Robo</strong> virou Renekton, Gnar e Jax; <strong>tinowns</strong>, Azir, Taliyah e LeBlanc; <strong>brTT</strong>, Ezreal, Lucian e Kai'Sa; <strong>TitaN</strong>, Ezreal, Xayah e Kalista; <strong>Tatu</strong>, Wukong, Xin Zhao e Sejuani; <strong>Revolta</strong>, Lee Sin, Elise e Rek'Sai; <strong>Jockster</strong>, Braum, Thresh e Alistar; <strong>RedBert</strong>, Braum, Alistar e Nautilus.</li>
+    <li>Nada mais mudou: overall, rota, peso do bônus de pool e as regras do draft seguem os mesmos. Save antigo continua valendo — só os campeões do pool de cada player foram trocados pelos de verdade.</li>
+  </ul>
+  <h2 style="margin-top:22px">Patch Notes — 0.5</h2>
   <h3>Picks dos adversários em destaque</h3>
   <ul>
     <li>No <strong>draft de coach</strong> e no <strong>snake draft de players</strong>, cada pick da IA agora aparece em destaque na hora: faixa com a logo do time, quem foi pickado, rota (ou mentalidade, no coach) e overall, com realce no momento do pick.</li>
@@ -1503,8 +1510,9 @@ function synergiesScreenBody(){
   </section>${footer()}`;
 }
 function patchScreenBody(){
-  return `<section class="panel"><h2>Patch Notes — 0.5</h2>
-  <p>Novidade: <strong>picks dos adversários em destaque</strong> no draft de coach e no snake draft de players — faixa com logo do time, nome, rota/mentalidade e overall a cada pick da IA, mais o registro dos últimos picks adversários, sem esconder a tua vez nem os disponíveis. E a <strong>velocidade padrão é normal (1x)</strong> ao abrir draft e partida; o botão mostra a velocidade atual e alterna para 2x. <strong>Coach não é player:</strong> tockers, Shini e Smiley saíram do pool de players e ficam só como coaches, e o pool cresceu para 115 nomes (23 por rota) com 18 jogadores novos do cenário.</p>
+  return `<section class="panel"><h2>Patch Notes — 0.6</h2>
+  <p>Novidade: <strong>refino de fidelidade dos pools</strong> — os 3 campeões de cada um dos 115 pro players foram conferidos nas estatísticas oficiais da Leaguepedia e viraram os <strong>3 campeões mais jogados da carreira</strong> de cada um na rota dele (114 pools corrigidos: Robo de Renekton/Gnar/Jax, tinowns de Azir/Taliyah/LeBlanc, brTT de Ezreal/Lucian/Kai'Sa, TitaN de Ezreal/Xayah/Kalista). Overall, rota e bônus de pool não mudaram, e o save antigo continua valendo.</p>
+  <p>Da 0.5: <strong>picks dos adversários em destaque</strong> no draft de coach e no snake draft de players — faixa com logo do time, nome, rota/mentalidade e overall a cada pick da IA, mais o registro dos últimos picks adversários, sem esconder a tua vez nem os disponíveis. E a <strong>velocidade padrão é normal (1x)</strong> ao abrir draft e partida; o botão mostra a velocidade atual e alterna para 2x. <strong>Coach não é player:</strong> tockers, Shini e Smiley saíram do pool de players e ficam só como coaches, e o pool cresceu para 115 nomes (23 por rota) com 18 jogadores novos do cenário.</p>
   <p>Da 0.4: <strong>overall vivo (forma)</strong>. O overall base não muda e é o que aparece no draft de players, mas a forma de cada player sobe e desce um pouquinho a cada partida conforme o desempenho (KDA, participação em abates, dano, MVP; partida apagada e derrota pesada derrubam), no máximo <strong>4 pontos acima ou abaixo do base</strong> — amplitude meio-termo, dá para deixar mais suave ou mais viva se quiser. O overall atual aparece em destaque com setinha verde/vermelha (▲/▼) no elenco, na classificação e nos quadros do draft, vale na força do time para todos os 10 times (inclusive IA×IA e playoffs) e zera na virada de temporada. Save antigo entra com forma 0, sem quebrar.</p>
   <p>Da 0.3: <strong>coaches</strong>. O coach é a primeira escolha do draft — uma rodada antes do snake draft de players, na ordem inicial, sem inverter (decisão desta versão; dá para mudar se quiser). Pool de 20 coaches reais do cenário brasileiro/CBLOL com overall e mentalidade (criativo de draft, disciplinado/scaling, foco em objetivos ou agressivo/early game), efeito visível na força do time, selo quando a comp combina com o estilo do coach e impacto nas estatísticas da partida.</p>
   <p>10 organizações do CBLOL com logos oficiais, pool de 115 pro players com overall, snake draft de players, 173 campeões do patch 16.24.1 sem overall, ${SYNERGIES.length} sinergias conhecidas, liga de 18 rodadas e playoffs com semifinal MD3 e final MD5, draft novo a cada jogo. A temporada salva sozinha no navegador.</p>
