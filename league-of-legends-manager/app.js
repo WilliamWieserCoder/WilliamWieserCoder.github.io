@@ -74,6 +74,7 @@ function loadSave(){
     const s = JSON.parse(raw);
     if(!s || s.version!==2 || !Array.isArray(s.teams) || s.teams.length!==10) return null;
     migrateCoachSave(s);
+    migrateLegacyPlayers(s);
     migrateFormSave(s);
     return s;
   }catch(e){ return null; }
@@ -102,6 +103,38 @@ function migrateFormSave(s){
     if(!playerById(k) || !isFinite(v)) delete s.form[k];
     else s.form[k]=Math.round(clamp(v,-FORM_LIMIT,FORM_LIMIT)*100)/100;
   }
+}
+function migrateLegacyPlayers(s){
+  const LEGACY_PLAYERS={
+    tockers:{nick:'tockers',role:'MID',overall:87},
+    shini:{nick:'Shini',role:'JUNGLE',overall:83},
+    smiley:{nick:'Smiley',role:'ADC',overall:85}
+  };
+  // tockers/Shini/Smiley saíram do pool de players (são coaches). Save antigo
+  // com um deles no elenco não quebra nem apaga a temporada: o player é
+  // trocado por um nome novo da mesma rota, ainda livre, de overall próximo.
+  if(!Array.isArray(s.teams)) return;
+  for(const t of s.teams){
+    if(!Array.isArray(t.players)) continue;
+    t.players=t.players.map(id=>{
+      const legacy=LEGACY_PLAYERS[id];
+      if(!legacy) return id;
+      const taken=new Set(s.teams.flatMap(x=>x.players||[]));
+      const candidates=PLAYERS.filter(pl=>pl.role===legacy.role && !taken.has(pl.id))
+        .sort((a,b)=>Math.abs(a.overall-legacy.overall)-Math.abs(b.overall-legacy.overall) || b.overall-a.overall);
+      const replacement=candidates[0];
+      if(!replacement) return id;
+      if(s.playerDraft && Array.isArray(s.playerDraft.log)){
+        for(const e of s.playerDraft.log) if(e.teamId===t.id && e.playerId===id) e.playerId=replacement.id;
+      }
+      if(s.form && typeof s.form[id]==='number'){ s.form[replacement.id]=s.form[id]; delete s.form[id]; }
+      return replacement.id;
+    });
+  }
+}
+function isCoachName(nick){
+  const n=String(nick).toLowerCase().replace(/[^a-z0-9]/g,'');
+  return COACHES.some(c=>c.name.toLowerCase().replace(/[^a-z0-9]/g,'')===n);
 }
 function save(){
   if(!state) return;
@@ -610,7 +643,7 @@ function aiPlayerPick(teamId){
   const userNeeds = new Set(ROLES.filter(r=>!teamPlayers(state.userTeamId).some(p=>p.role===r)));
   let best=null;
   for(const p of PLAYERS){
-    if(taken.has(p.id) || haveRoles.has(p.role)) continue;
+    if(taken.has(p.id) || haveRoles.has(p.role) || isCoachName(p.nick)) continue;
     let score = p.overall + Math.random()*2.5;
     // escassez da rota: poucos craques restantes valorizam a escolha
     const remainingTop = PLAYERS.filter(q=>q.role===p.role && !taken.has(q.id) && q.overall>=86).length;
@@ -946,7 +979,7 @@ function playerDraftScreen(){
   const myRoles=new Set(teamPlayers(state.userTeamId).map(p=>p.role));
   const next=[];
   for(let i=pd.pickIndex;i<Math.min(50,pd.pickIndex+10);i++) next.push(snakeTeamAt(pd.order,i));
-  let available=PLAYERS.filter(p=>!taken.has(p.id));
+  let available=PLAYERS.filter(p=>!taken.has(p.id) && !isCoachName(p.nick));
   if(ui.pdRole!=='TODAS') available=available.filter(p=>p.role===ui.pdRole);
   if(ui.pdSearch) available=available.filter(p=>p.nick.toLowerCase().includes(ui.pdSearch.toLowerCase()));
   available.sort((a,b)=>b.overall-a.overall);
@@ -1078,6 +1111,8 @@ function patchScreen(){
     <li>No <strong>draft de coach</strong> e no <strong>snake draft de players</strong>, cada pick da IA agora aparece em destaque na hora: faixa com a logo do time, quem foi pickado, rota (ou mentalidade, no coach) e overall, com realce no momento do pick.</li>
     <li>Logo abaixo fica o registro dos <strong>últimos picks dos adversários</strong>, para acompanhar quem cada um pegou sem caçar no quadro de elencos — sem esconder a tua vez nem a lista de disponíveis.</li>
     <li><strong>Velocidade padrão normal (1x)</strong> ao abrir draft e partida. O botão mostra a velocidade atual e alterna para 2x quando tu quiser.</li>
+    <li><strong>Coach não é player.</strong> O tockers saiu do pool de players — ele é coach hoje em dia, e fica só como coach. Na conferência, Shini e Smiley também estavam nos dois pools e saíram do lado dos players. Por regra, quem está no pool de coaches nunca aparece como player disponível no draft.</li>
+    <li>Pool de players maior: <strong>115 nomes, 23 por rota</strong>, com 18 jogadores novos do cenário — Zest, HiRit e SkyBart (top); Goot, Seize, Drakehero e Curse (jungle); Namiru, Kaze, NOsFerus e Krastyel (mid); Trigo, Rabelo, Flare e Celo (ADC); Ackerman, Zay e Kabbie (suporte). Save antigo com tockers, Shini ou Smiley no elenco não quebra: o player é trocado por um nome novo da mesma rota, sem apagar a temporada.</li>
   </ul>
   <h2 style="margin-top:22px">Patch Notes — 0.4</h2>
   <h3>Overall vivo (forma)</h3>
@@ -1104,7 +1139,7 @@ function patchScreen(){
   <h3>Organizações e players</h3>
   <ul>
     <li>10 organizações do CBLOL com as logos oficiais: LOUD, paiN Gaming, FURIA, RED Canids, Vivo Keyd Stars, Fluxo W7M, LØS, KaBuM! Esports, INTZ e Liberty.</li>
-    <li>Pool de 100 pro players conhecidos do cenário brasileiro, 20 por rota, cada um com overall e pool de 3 campeões.</li>
+    <li>Pool de 115 pro players conhecidos do cenário brasileiro, 23 por rota, cada um com overall e pool de 3 campeões.</li>
     <li>Snake draft de players no início de cada temporada: tu escolhe na tua vez e a IA monta os outros 9 elencos competindo — pode roubar o player que tu queria. Temporada nova tem draft novo, com o último colocado escolhendo primeiro.</li>
   </ul>
   <h3>Draft de campeões</h3>
@@ -1469,10 +1504,10 @@ function synergiesScreenBody(){
 }
 function patchScreenBody(){
   return `<section class="panel"><h2>Patch Notes — 0.5</h2>
-  <p>Novidade: <strong>picks dos adversários em destaque</strong> no draft de coach e no snake draft de players — faixa com logo do time, nome, rota/mentalidade e overall a cada pick da IA, mais o registro dos últimos picks adversários, sem esconder a tua vez nem os disponíveis. E a <strong>velocidade padrão é normal (1x)</strong> ao abrir draft e partida; o botão mostra a velocidade atual e alterna para 2x.</p>
+  <p>Novidade: <strong>picks dos adversários em destaque</strong> no draft de coach e no snake draft de players — faixa com logo do time, nome, rota/mentalidade e overall a cada pick da IA, mais o registro dos últimos picks adversários, sem esconder a tua vez nem os disponíveis. E a <strong>velocidade padrão é normal (1x)</strong> ao abrir draft e partida; o botão mostra a velocidade atual e alterna para 2x. <strong>Coach não é player:</strong> tockers, Shini e Smiley saíram do pool de players e ficam só como coaches, e o pool cresceu para 115 nomes (23 por rota) com 18 jogadores novos do cenário.</p>
   <p>Da 0.4: <strong>overall vivo (forma)</strong>. O overall base não muda e é o que aparece no draft de players, mas a forma de cada player sobe e desce um pouquinho a cada partida conforme o desempenho (KDA, participação em abates, dano, MVP; partida apagada e derrota pesada derrubam), no máximo <strong>4 pontos acima ou abaixo do base</strong> — amplitude meio-termo, dá para deixar mais suave ou mais viva se quiser. O overall atual aparece em destaque com setinha verde/vermelha (▲/▼) no elenco, na classificação e nos quadros do draft, vale na força do time para todos os 10 times (inclusive IA×IA e playoffs) e zera na virada de temporada. Save antigo entra com forma 0, sem quebrar.</p>
   <p>Da 0.3: <strong>coaches</strong>. O coach é a primeira escolha do draft — uma rodada antes do snake draft de players, na ordem inicial, sem inverter (decisão desta versão; dá para mudar se quiser). Pool de 20 coaches reais do cenário brasileiro/CBLOL com overall e mentalidade (criativo de draft, disciplinado/scaling, foco em objetivos ou agressivo/early game), efeito visível na força do time, selo quando a comp combina com o estilo do coach e impacto nas estatísticas da partida.</p>
-  <p>10 organizações do CBLOL com logos oficiais, pool de 100 pro players com overall, snake draft de players, 173 campeões do patch 16.24.1 sem overall, ${SYNERGIES.length} sinergias conhecidas, liga de 18 rodadas e playoffs com semifinal MD3 e final MD5, draft novo a cada jogo. A temporada salva sozinha no navegador.</p>
+  <p>10 organizações do CBLOL com logos oficiais, pool de 115 pro players com overall, snake draft de players, 173 campeões do patch 16.24.1 sem overall, ${SYNERGIES.length} sinergias conhecidas, liga de 18 rodadas e playoffs com semifinal MD3 e final MD5, draft novo a cada jogo. A temporada salva sozinha no navegador.</p>
   </section>${footer()}`;
 }
 function bindInputs(){
@@ -1508,6 +1543,8 @@ document.addEventListener('click', e=>{
   else if(a==='pick-player'){
     const teamId=snakeTeamAt(state.playerDraft.order,state.playerDraft.pickIndex);
     if(teamId!==state.userTeamId) return;
+    const chosen=playerById(btn.dataset.id);
+    if(!chosen || isCoachName(chosen.nick)) return;
     applyPlayerPick(teamId, btn.dataset.id);
     render(); scheduleAi();
   }
