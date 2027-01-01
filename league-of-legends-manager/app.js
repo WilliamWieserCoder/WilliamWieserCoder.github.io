@@ -1,4 +1,4 @@
-// League of Legends Manager 0.4 — versão pública
+// League of Legends Manager 0.5 — versão pública
 // Organizações do CBLOL, draft de coach, snake draft de pro players, draft de campeões com
 // sinergias conhecidas, overall vivo (forma), liga de 18 rodadas e playoffs com semifinal em MD3 e final em MD5.
 // A temporada salva sozinha no navegador.
@@ -64,7 +64,7 @@ function ovrText(p){
 let state = loadSave();
 let ui = { tab:'inicio', atMenu:false, selectedOrg:null, speed2x:false,
   pdSearch:'', pdRole:'TODAS', cdSearch:'', cdRole:'TODAS', cdMode:null,
-  cdSelected:null, cdPickRole:null, synSearch:'', leagueRound:null };
+  cdSelected:null, cdPickRole:null, synSearch:'', leagueRound:null, seenOppPick:{} };
 let saveTimer = null, aiTimer = null, matchTimer = null, saving = false;
 
 function loadSave(){
@@ -121,7 +121,7 @@ function clearSave(){
   try{ localStorage.removeItem(SAVE_KEY); }catch(e){}
   ui.atMenu = false; ui.tab = 'inicio'; ui.selectedOrg = null;
   ui.pdSearch=''; ui.pdRole='TODAS'; ui.cdSearch=''; ui.cdRole='TODAS';
-  ui.cdMode=null; ui.cdSelected=null; ui.cdPickRole=null; ui.leagueRound=null;
+  ui.cdMode=null; ui.cdSelected=null; ui.cdPickRole=null; ui.leagueRound=null; ui.seenOppPick={}; ui.speed2x=false;
   stopTimers(); render();
 }
 function stopTimers(){ clearTimeout(aiTimer); clearTimeout(matchTimer); aiTimer=null; matchTimer=null; }
@@ -575,6 +575,7 @@ function simulateAiMatch(blueId, redId){
 
 /* ---------- fluxo do jogo ---------- */
 function startSeason(userTeamId){
+  ui.speed2x=false; ui.seenOppPick={};
   state = newSeason(userTeamId, 1, [], null);
   ui.atMenu=false; ui.tab='inicio';
   save(); render(); scheduleAi();
@@ -657,6 +658,7 @@ function scheduleAi(){
   }
 }
 function startChampDraft(blueId, redId, context){
+  ui.speed2x=false;
   state.draft = { blue:blueId, red:redId, step:0, picks:{blue:[],red:[]}, bans:{blue:[],red:[]}, context, lastAction:null };
   ui.cdSelected=null; ui.cdPickRole=null; ui.cdMode=null; ui.cdSearch=''; ui.cdRole='TODAS';
   ui.atMenu=false;
@@ -689,6 +691,7 @@ function finishDraftIfDone(){
   const m = generateMatch(d.blue, d.red, d.picks.blue, d.picks.red);
   m.context = d.context;
   state.pending = m;
+  ui.speed2x=false;
   state.draft = null;
   ui.atMenu=false;
 }
@@ -794,6 +797,7 @@ function newSeasonFromChampion(){
   const order=[...table].reverse().map(r=>r.id); // último colocado escolhe primeiro
   const season=state.season+1, history=state.history, userTeamId=state.userTeamId;
   state=newSeason(userTeamId, season, history, order);
+  ui.speed2x=false; ui.seenOppPick={};
   ui.atMenu=false; ui.tab='inicio';
   save(); render(); scheduleAi();
 }
@@ -803,13 +807,54 @@ function teamTag(id, big){
   const t=teamById(id);
   return `<span class="team-tag${big?' big':''}"><span class="frame" style="border-color:${t.color}"><img src="${TEAM_LOGOS[id]}" alt="Logo ${esc(t.name)}"></span><span>${esc(t.name)}</span></span>`;
 }
+/* ---------- destaque dos picks adversários (draft de coach/players) ---------- */
+function opponentPickEntries(kind){
+  const log = kind==='coach' ? (state.coachDraft.log||[]) : (state.playerDraft.log||[]);
+  return log.filter(e=>e.teamId!==state.userTeamId).map(e=>{
+    if(kind==='coach'){
+      const c=coachById(e.coachId); if(!c) return null;
+      return {key:'coach-'+e.pick, pick:e.pick, teamId:e.teamId, name:c.name, overall:c.overall,
+        detail:coachMentalityLabel(c), kindLabel:'coach'};
+    }
+    const pl=playerById(e.playerId); if(!pl) return null;
+    return {key:'player-'+e.pick, pick:e.pick, teamId:e.teamId, name:pl.nick, overall:pl.overall,
+      detail:ROLE_LABEL[pl.role], kindLabel:'player'};
+  }).filter(Boolean);
+}
+function opponentPicksHtml(kind){
+  const entries=opponentPickEntries(kind);
+  if(!entries.length){
+    return `<div class="opp-picks empty" aria-live="polite"><span class="opp-picks-title">Picks dos adversários</span><span class="muted small">Nenhum adversário pickou ainda — quando pickarem, aparece aqui em destaque.</span></div>`;
+  }
+  const latest=entries[entries.length-1];
+  const fresh = ui.seenOppPick[kind]!==latest.key;
+  if(fresh) ui.seenOppPick[kind]=latest.key;
+  const recent=[...entries].reverse().slice(0,6);
+  const t=teamById(latest.teamId);
+  return `<div class="opp-picks" aria-live="polite">
+    <div class="opp-pick-banner${fresh?' fresh':''}" style="border-color:${t.color}">
+      <span class="opp-pick-logo"><img src="${TEAM_LOGOS[latest.teamId]}" alt="Logo ${esc(t.name)}"></span>
+      <span class="opp-pick-main"><span class="opp-pick-kicker">Pick adversário · nº ${latest.pick}</span>
+      <strong>${esc(t.name)} pickou ${esc(latest.name)}</strong>
+      <span class="opp-pick-meta">${esc(latest.detail)} · overall ${latest.overall}</span></span>
+      <span class="opp-pick-ovr">${latest.overall}</span>
+    </div>
+    <div class="opp-pick-feed"><span class="opp-picks-title">Últimos picks dos adversários</span>
+    ${recent.map((e,i)=>`<span class="opp-pick-chip${i===0?' latest':''}"><img src="${TEAM_LOGOS[e.teamId]}" alt=""><span><strong>${esc(teamById(e.teamId).tag)}</strong> · ${esc(e.name)} <span class="muted">${esc(e.detail)} · ${e.overall}</span></span></span>`).join('')}
+    </div>
+  </div>`;
+}
+function latestOpponentTeamId(kind){
+  const entries=opponentPickEntries(kind);
+  return entries.length ? entries[entries.length-1].teamId : null;
+}
 function champIcon(name, cls, banned){
   return `<img class="champ-ic ${cls||''}${banned?' banned':''}" src="${CHAMP_ART[name]||''}" alt="${esc(name)}" title="${esc(name)}">`;
 }
 function poolIcons(pool){ return `<span class="pool">${pool.map(c=>champIcon(c,'sm')).join('')}<span class="small muted">${pool.map(esc).join(' · ')}</span></span>`; }
 function footer(){
   return `<div class="footer"><div class="sig">Criado por WilliamWieserCoder</div>
-  <div>League of Legends Manager 0.4 · CBLOL · campeões do patch 16.24.1 · projeto de fã, sem afiliação com a Riot Games</div></div>`;
+  <div>League of Legends Manager 0.5 · CBLOL · campeões do patch 16.24.1 · projeto de fã, sem afiliação com a Riot Games</div></div>`;
 }
 function header(){
   return `<div class="topbar"><h1>League of Legends Manager</h1>
@@ -875,10 +920,11 @@ function coachDraftScreen(){
   return `${header()}${tabs()}
   <section class="panel ${myTurn?'turn-glow':''}"><h2>Draft de coach — pick ${cd.pickIndex+1} de 10</h2>
   <p>${myTurn?'<strong>Tua vez!</strong> Escolhe o coach que vai comandar teu time a temporada inteira.':`${teamTag(teamId)} está escolhendo o coach…`}</p>
+  ${opponentPicksHtml('coach')}
   <p class="small muted">O coach é a <strong>primeira escolha</strong> da temporada: uma rodada só, na ordem inicial, sem inverter. Depois vem o snake draft de players. A IA dos outros 9 times compete pelos mesmos nomes — pode roubar o coach que tu quer.</p>
   <p class="small muted">O overall do coach entra na força do time (componente “Coach” na decomposição do draft de campeões) e a mentalidade dele pesa no draft e na partida, como explicado em cada card.</p>
   <div class="order-strip">${cd.order.map((id,i)=>`<span class="slot ${i===cd.pickIndex?'now':''}"><img src="${TEAM_LOGOS[id]}" alt="">${teamById(id).tag}${i<cd.pickIndex?' ✓':''}</span>`).join('')}</div>
-  <div class="filters"><button class="btn ghost sm" data-action="speed">${ui.speed2x?'Velocidade normal':'Velocidade 2x'}</button></div>
+  <div class="filters"><button class="btn ghost sm" data-action="speed">${ui.speed2x?'Velocidade: 2x · tocar p/ normal (1x)':'Velocidade: normal (1x) · tocar p/ 2x'}</button></div>
   <div class="grid coach-grid">
   ${available.map(c=>`<button class="coach-card" data-action="pick-coach" data-id="${c.id}" ${myTurn?'':'disabled'}>
     <span class="mentality">${esc(coachMentalityLabel(c))}</span>
@@ -888,7 +934,7 @@ function coachDraftScreen(){
   </button>`).join('')}
   </div></section>
   <section class="panel"><h2>Coaches já escolhidos</h2><div class="grid roster-board">
-  ${TEAMS.map(t=>`<div class="roster-card ${t.id===state.userTeamId?'me':''}">${teamTag(t.id)}${coachLine(t.id)}</div>`).join('')}
+  ${TEAMS.map(t=>`<div class="roster-card ${t.id===state.userTeamId?'me':''} ${t.id===latestOpponentTeamId('coach')?'recent-pick-team':''}">${teamTag(t.id)}${coachLine(t.id)}</div>`).join('')}
   </div></section>${footer()}${menuBar()}`;
 }
 function playerDraftScreen(){
@@ -907,12 +953,13 @@ function playerDraftScreen(){
   return `${header()}${tabs()}
   <section class="panel ${myTurn?'turn-glow':''}"><h2>Draft de players — pick ${pd.pickIndex+1} de 50</h2>
   <p>${myTurn?'<strong>Tua vez!</strong> Escolhe um player para o teu elenco.':`${teamTag(teamId)} está escolhendo…`}</p>
+  ${opponentPicksHtml('player')}
   <p class="small muted">Rodada ${round} do snake draft (a ordem inverte a cada rodada). Cada time monta 5 players, um por rota. O overall aqui é o <strong>base</strong> do player: a forma começa zerada e passa a mexer (▲/▼) depois das partidas.${teamCoach(state.userTeamId)?` Teu coach: <strong>${esc(teamCoach(state.userTeamId).name)}</strong> (${teamCoach(state.userTeamId).overall} · ${esc(coachMentalityLabel(teamCoach(state.userTeamId)))}).`:''}</p>
   <div class="order-strip">${next.map((id,i)=>`<span class="slot ${i===0?'now':''}"><img src="${TEAM_LOGOS[id]}" alt="">${teamById(id).tag}</span>`).join('')}</div>
   <div class="filters">
     <input id="pd-search" type="search" placeholder="Buscar player…" value="${esc(ui.pdSearch)}">
     ${['TODAS',...ROLES].map(r=>`<button class="chip ${ui.pdRole===r?'on':''}" data-action="pd-role" data-role="${r}">${r==='TODAS'?'Todas as rotas':ROLE_LABEL[r]}</button>`).join('')}
-    <button class="btn ghost sm" data-action="speed">${ui.speed2x?'Velocidade normal':'Velocidade 2x'}</button>
+    <button class="btn ghost sm" data-action="speed">${ui.speed2x?'Velocidade: 2x · tocar p/ normal (1x)':'Velocidade: normal (1x) · tocar p/ 2x'}</button>
   </div>
   <div class="grid player-grid">
   ${available.map(p=>{
@@ -927,7 +974,7 @@ function playerDraftScreen(){
   <section class="panel"><h2>Elencos</h2><div class="grid roster-board">
   ${TEAMS.map(t=>{
     const ps=teamPlayers(t.id);
-    return `<div class="roster-card ${t.id===state.userTeamId?'me':''}">${teamTag(t.id)}${coachLine(t.id)}<ul>
+    return `<div class="roster-card ${t.id===state.userTeamId?'me':''} ${t.id===latestOpponentTeamId('player')?'recent-pick-team':''}">${teamTag(t.id)}${coachLine(t.id)}<ul>
     ${ROLES.map(r=>{const p=ps.find(x=>x.role===r);return `<li><span class="muted">${ROLE_LABEL[r]}</span><span>${p?`${esc(p.nick)} · ${p.overall}`:'—'}</span></li>`;}).join('')}
     </ul></div>`;
   }).join('')}
@@ -1025,7 +1072,14 @@ function synergiesScreen(){
 }
 function patchScreen(){
   return `${header()}${tabs()}${continueCard()}
-  <section class="panel"><h2>Patch Notes — 0.4</h2>
+  <section class="panel"><h2>Patch Notes — 0.5</h2>
+  <h3>Picks dos adversários em destaque</h3>
+  <ul>
+    <li>No <strong>draft de coach</strong> e no <strong>snake draft de players</strong>, cada pick da IA agora aparece em destaque na hora: faixa com a logo do time, quem foi pickado, rota (ou mentalidade, no coach) e overall, com realce no momento do pick.</li>
+    <li>Logo abaixo fica o registro dos <strong>últimos picks dos adversários</strong>, para acompanhar quem cada um pegou sem caçar no quadro de elencos — sem esconder a tua vez nem a lista de disponíveis.</li>
+    <li><strong>Velocidade padrão normal (1x)</strong> ao abrir draft e partida. O botão mostra a velocidade atual e alterna para 2x quando tu quiser.</li>
+  </ul>
+  <h2 style="margin-top:22px">Patch Notes — 0.4</h2>
   <h3>Overall vivo (forma)</h3>
   <ul>
     <li><strong>O overall agora é vivo.</strong> O overall base do player não muda — é o número que aparece no draft de players —, mas durante a temporada cada player tem uma <strong>forma</strong> que sobe e desce um pouquinho a cada partida conforme o desempenho naquela rodada. Na tela, o overall atual aparece em destaque com a setinha: <span class="form-delta up">▲ +1.6</span> é forma boa, <span class="form-delta down">▼ −0.8</span> é fase ruim (a seta mostra quanto ele está acima ou abaixo do base).</li>
@@ -1187,7 +1241,7 @@ function champDraftScreen(){
     ${['TODAS',...ROLES].map(r=>`<button class="chip ${ui.cdRole===r?'on':''}" data-action="cd-role" data-role="${r}">${r==='TODAS'?'Todas':ROLE_LABEL[r]}</button>`).join('')}
     <button class="chip ${ui.cdMode==='combo'?'on':''}" data-action="cd-mode" data-mode="combo">Combo aberto</button>
     <button class="chip ${ui.cdMode==='break'?'on':''}" data-action="cd-mode" data-mode="break">Quebre o combo</button>
-    <button class="btn ghost sm" data-action="speed">${ui.speed2x?'Velocidade normal':'Velocidade 2x'}</button>
+    <button class="btn ghost sm" data-action="speed">${ui.speed2x?'Velocidade: 2x · tocar p/ normal (1x)':'Velocidade: normal (1x) · tocar p/ 2x'}</button>
   </div>
   <div class="grid champ-grid">
   ${grid.map(c=>{
@@ -1363,7 +1417,7 @@ function matchScreen(){
     <div class="small muted">pré-jogo: ${esc(teamById(m.blue).name)} ${Math.round(m.pBlue*100)}% × ${Math.round((1-m.pBlue)*100)}% ${esc(teamById(m.red).name)}</div></div>
     <div>${teamTag(m.red,true)}<div class="kills" style="color:var(--red)">${rk}</div><div class="team-gold" style="color:var(--red)">${fmtGold(snap.gold.red)} de gold</div></div>
   </div>
-  ${!m.finished?`<p style="text-align:center"><button class="btn ghost sm" data-action="speed">${ui.speed2x?'Velocidade normal':'Velocidade 2x'}</button>
+  ${!m.finished?`<p style="text-align:center"><button class="btn ghost sm" data-action="speed">${ui.speed2x?'Velocidade: 2x · tocar p/ normal (1x)':'Velocidade: normal (1x) · tocar p/ 2x'}</button>
   <button class="btn ghost sm" data-action="skip-match">Pular pro resultado</button></p>`:''}
   <div class="draft-cols">${picksCol('blue')}${picksCol('red')}</div>
   ${goldGraph(m, shown)}
@@ -1414,8 +1468,9 @@ function synergiesScreenBody(){
   </section>${footer()}`;
 }
 function patchScreenBody(){
-  return `<section class="panel"><h2>Patch Notes — 0.4</h2>
-  <p>Novidade: <strong>overall vivo (forma)</strong>. O overall base não muda e é o que aparece no draft de players, mas a forma de cada player sobe e desce um pouquinho a cada partida conforme o desempenho (KDA, participação em abates, dano, MVP; partida apagada e derrota pesada derrubam), no máximo <strong>4 pontos acima ou abaixo do base</strong> — amplitude meio-termo, dá para deixar mais suave ou mais viva se quiser. O overall atual aparece em destaque com setinha verde/vermelha (▲/▼) no elenco, na classificação e nos quadros do draft, vale na força do time para todos os 10 times (inclusive IA×IA e playoffs) e zera na virada de temporada. Save antigo entra com forma 0, sem quebrar.</p>
+  return `<section class="panel"><h2>Patch Notes — 0.5</h2>
+  <p>Novidade: <strong>picks dos adversários em destaque</strong> no draft de coach e no snake draft de players — faixa com logo do time, nome, rota/mentalidade e overall a cada pick da IA, mais o registro dos últimos picks adversários, sem esconder a tua vez nem os disponíveis. E a <strong>velocidade padrão é normal (1x)</strong> ao abrir draft e partida; o botão mostra a velocidade atual e alterna para 2x.</p>
+  <p>Da 0.4: <strong>overall vivo (forma)</strong>. O overall base não muda e é o que aparece no draft de players, mas a forma de cada player sobe e desce um pouquinho a cada partida conforme o desempenho (KDA, participação em abates, dano, MVP; partida apagada e derrota pesada derrubam), no máximo <strong>4 pontos acima ou abaixo do base</strong> — amplitude meio-termo, dá para deixar mais suave ou mais viva se quiser. O overall atual aparece em destaque com setinha verde/vermelha (▲/▼) no elenco, na classificação e nos quadros do draft, vale na força do time para todos os 10 times (inclusive IA×IA e playoffs) e zera na virada de temporada. Save antigo entra com forma 0, sem quebrar.</p>
   <p>Da 0.3: <strong>coaches</strong>. O coach é a primeira escolha do draft — uma rodada antes do snake draft de players, na ordem inicial, sem inverter (decisão desta versão; dá para mudar se quiser). Pool de 20 coaches reais do cenário brasileiro/CBLOL com overall e mentalidade (criativo de draft, disciplinado/scaling, foco em objetivos ou agressivo/early game), efeito visível na força do time, selo quando a comp combina com o estilo do coach e impacto nas estatísticas da partida.</p>
   <p>10 organizações do CBLOL com logos oficiais, pool de 100 pro players com overall, snake draft de players, 173 campeões do patch 16.24.1 sem overall, ${SYNERGIES.length} sinergias conhecidas, liga de 18 rodadas e playoffs com semifinal MD3 e final MD5, draft novo a cada jogo. A temporada salva sozinha no navegador.</p>
   </section>${footer()}`;
